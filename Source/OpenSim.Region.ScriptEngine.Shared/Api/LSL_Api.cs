@@ -15172,7 +15172,7 @@ public void llDetachFromAvatar()
         if(httpScriptMod == null)
             return string.Empty;
 
-        if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID))
+        if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID, m_item.ItemID))
             return ScriptBaseClass.NULL_KEY;
 
         if(!Uri.TryCreate(url, UriKind.Absolute, out Uri m_checkuri))
