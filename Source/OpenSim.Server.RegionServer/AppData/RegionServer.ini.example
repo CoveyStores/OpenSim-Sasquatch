@@ -833,6 +833,15 @@
     ;; Any of these 3 variables above can be overriden in any of the service sections.
 
 
+[ScriptsHttpRequestModule]
+    ;# {SecondLifeLimits} {} {Use Second Life's HTTP limits for scripts?} {true false} false
+    ;; Off keeps OpenSimulator's own llHTTPRequest throttle. On, outgoing requests count as Second Life counts
+    ;; them (25 per object and 1000 per owner in 20 s, a 40 s wait once throttled, a script stopped after five
+    ;; answers of 500 or more in 60 s), and incoming requests to a script's URL keep 2048 bytes of body with at
+    ;; most 64 waiting per URL. For a region that must behave like Second Life's, such as a test grid. The
+    ;; figures can be changed; see RegionServerDefaults.ini.
+    ; SecondLifeLimits = false
+
 [XMLRPC]
     ;# {XmlRpcRouterModule} {} {Module used to route incoming llRemoteData calls} {XmlRpcRouterModule XmlRpcGridRouterModule} XmlRpcRouterModule
     ;; If enabled and set to XmlRpcRouterModule, this will post an event,

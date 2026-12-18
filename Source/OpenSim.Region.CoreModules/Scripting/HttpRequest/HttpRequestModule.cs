@@ -84,6 +84,12 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     private readonly ConcurrentDictionary<uint, ThrottleData> m_RequestsThrottle = new();
     private readonly ConcurrentDictionary<UUID, ThrottleData> m_OwnerRequestsThrottle = new();
 
+    // [ScriptsHttpRequestModule] SecondLifeLimits: null (off, the default) keeps the throttle above; otherwise this
+    // region counts requests as Second Life does, per object and per owner, with a per-script error stop.
+    private static SecondLifeHttpLimitSettings m_slSettings;
+    private SecondLifeHttpLimits m_slLimits;
+    private Scene m_scene;
+
     public HttpRequestModule()
     {
     }
@@ -115,6 +121,11 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                 }
 
                 m_HttpBodyMaxLenMAX = config.Configs["Network"].GetInt("HttpBodyMaxLenMAX", m_HttpBodyMaxLenMAX);
+
+                m_slSettings = SecondLifeHttpLimitSettings.FromConfig(config);
+                if (m_slSettings is not null)
+                    m_log.LogInformation("[{0}]: Second Life HTTP limits on: {1} requests per object and {2} per owner in {3} s",
+                        m_name, m_slSettings.ObjectRequests, m_slSettings.OwnerRequests, m_slSettings.WindowSeconds);
 
                 m_outboundUrlFilter = new OutboundUrlFilter("Script HTTP request module", config);
 
@@ -223,6 +234,9 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
 
     public void AddRegion(Scene scene)
     {
+        m_scene = scene;
+        if (m_slSettings is not null)
+            m_slLimits = new SecondLifeHttpLimits(m_slSettings, TimeProvider.System);
         scene.RegisterModuleInterface<IHttpRequestModule>(this);
         Interlocked.Increment(ref m_numberScenes);
     }
@@ -284,8 +298,29 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
         return verify ? VeriFyCertClient : VeriFyNoCertClient;
     }
 
+    public bool CheckThrottle(uint localID, UUID ownerID, UUID itemID)
+    {
+        if (m_slLimits is null)
+            return CheckThrottle(localID, ownerID);
+        if (m_slLimits.ScriptStopped(itemID))
+            return false;
+        return m_slLimits.TryStartRequest(ThrottleObject(localID), ownerID);
+    }
+
+    // Second Life counts per object: the whole linkset, and all of one group's objects together.
+    private UUID ThrottleObject(uint localID)
+    {
+        SceneObjectGroup group = m_scene?.GetSceneObjectPart(localID)?.ParentGroup;
+        if (group is null)
+            return UUID.Zero;
+        return group.OwnerID.Equals(group.GroupID) && !group.GroupID.IsZero() ? group.GroupID : group.UUID;
+    }
+
     public bool CheckThrottle(uint localID, UUID ownerID)
     {
+        if (m_slLimits is not null)
+            return m_slLimits.TryStartRequest(ThrottleObject(localID), ownerID);
+
         double now = Util.GetTimeStamp();
         bool ret;
 
@@ -495,6 +530,7 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     */
     public void GotCompletedRequest(HttpRequestClass req)
     {
+        m_slLimits?.RecordAnswer(req.ItemID, req.Status);
         lock (m_mainLock)
         {
             m_pendingRequests.Remove(req.ReqID);

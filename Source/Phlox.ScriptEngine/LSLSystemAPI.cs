@@ -14828,7 +14828,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             bool backPressure = m_ScriptEngine?.HttpInFlightThrottle ?? false;
             if (backPressure) HttpQueuePressureSleep();
 
-            if (!httpMod.CheckThrottle(m_localID, m_host.OwnerID))
+            if (!httpMod.CheckThrottle(m_localID, m_host.OwnerID, m_itemID))
             {
                 // SL: HTTP_VERBOSE_THROTTLE "If TRUE, shout error messages to DEBUG_CHANNEL if the outgoing request
                 // rate exceeds the server limit", TRUE unless the script sets it.
