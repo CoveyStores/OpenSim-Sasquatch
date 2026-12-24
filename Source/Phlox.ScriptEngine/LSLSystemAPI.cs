@@ -4884,7 +4884,13 @@ namespace Phlox.ScriptEngine
             return names != null ? names.GetDisplayName(key) ?? string.Empty : sp.Name;
         }
 
-        public void llRequestDisplayName(string id)
+        public void llRequestDisplayName(string id) => RequestName(id, name => name);
+
+        /// <summary>
+        /// The username of an account name, as YEngine writes it (LSL_Api.Name2Username): "first.last" in lower case, or
+        /// "first" for a last name of Resident (https://wiki.secondlife.com/wiki/LlGetUsername).
+        /// </summary>
+        private static string ToUsername(string name)
         {
             llRequestUsername(id);
         }
@@ -4892,10 +4898,13 @@ namespace Phlox.ScriptEngine
         public string llGetUsername(string id)
         {
             if (!UUID.TryParse(id, out UUID key) || key == UUID.Zero) return string.Empty;
-            return World?.GetScenePresence(key)?.Name ?? string.Empty;
+            return ToUsername(World?.GetScenePresence(key)?.Name ?? string.Empty);
         }
 
-        public void llRequestUsername(string id)
+        public void llRequestUsername(string id) => RequestName(id, ToUsername);
+
+        /// <summary>llRequestUsername and llRequestDisplayName: the account's name, as each of them writes it.</summary>
+        private void RequestName(string id, Func<string, string> write)
         {
             if (!UUID.TryParse(id, out UUID key)) { ReturnQueryKey(UUID.Zero); return; }
             UUID requestID = NewDataserverQuery();   // On the one dataserver path
@@ -4925,7 +4934,7 @@ namespace Phlox.ScriptEngine
                 name = acct.FirstName + " " + acct.LastName;
             }
 
-            PostDataserverEvent(requestID, name);
+            PostDataserverEvent(requestID, write(name));
         }
 
         /// <summary>InWorldz's DATA_ACCOUNT_TYPE (11001): Halcyon's profile CustomType; here the account's UserTitle.</summary>

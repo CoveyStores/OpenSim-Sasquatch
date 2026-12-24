@@ -52,13 +52,26 @@ public class AgentDataRowsTests
         Assert.Equal("", r.Api.llGetDisplayName(acct.PrincipalID.ToString()));
     }
 
+    // SL: "first.last", or the single name of an account whose last name is Resident, in lower case
+    // (https://wiki.secondlife.com/wiki/LlGetUsername).
+    [Theory]
+    [InlineData("Fred", "Bloggs", "fred.bloggs")]
+    [InlineData("Fred", "Resident", "fred")]
+    public void LlGetUsername_IsTheAccountsUsername(string first, string last, string expected)
+    {
+        using var r = new ApiCallRig();
+        ScenePresence sp = SceneHelpers.AddScenePresence(r.H.Scene, Account(r.H.Scene, first, last));
+        Assert.Equal(expected, r.Api.llGetUsername(sp.UUID.ToString()));
+        Assert.Equal(first + " " + last, r.Api.llGetDisplayName(sp.UUID.ToString()));
+    }
+
     [Fact]
     public void AChildAgentIsNamed()
     {
         using var r = new ApiCallRig();
         ScenePresence sp = r.AddAvatar();
         sp.IsChildAgent = true;
-        Assert.Equal(sp.Name, r.Api.llGetUsername(sp.UUID.ToString()));
+        Assert.Equal(sp.Name.Replace(' ', '.').ToLowerInvariant(), r.Api.llGetUsername(sp.UUID.ToString()));
         Assert.Equal(sp.Name, r.Api.llGetDisplayName(sp.UUID.ToString()));
     }
 
@@ -70,7 +83,7 @@ public class AgentDataRowsTests
         r.H.Scene.RegisterModuleInterface<IDisplayNameModule>(Fake<IDisplayNameModule>.Create((m, a) =>
             (UUID)a[0] == sp.UUID ? "Shown Name" : (object)null));
         Assert.Equal("Shown Name", r.Api.llGetDisplayName(sp.UUID.ToString()));
-        Assert.Equal(sp.Name, r.Api.llGetUsername(sp.UUID.ToString()));
+        Assert.Equal(sp.Name.Replace(' ', '.').ToLowerInvariant(), r.Api.llGetUsername(sp.UUID.ToString()));
     }
 
     [Fact]

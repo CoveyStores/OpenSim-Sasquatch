@@ -179,7 +179,7 @@ public class DataserverToPrimTests
         Prim(r, $"llRequestUsername(\"{client.AgentId}\")");
         r.Say("ask");
         Assert.True(r.PumpUntil(() => r.CountStart("A asked ") == 1));
-        AllGotTheSame(r, sp.Name, "A", "B", "C");
+        AllGotTheSame(r, sp.Name.Replace(' ', '.').ToLowerInvariant(), "A", "B", "C");
     }
 
     [Fact]
