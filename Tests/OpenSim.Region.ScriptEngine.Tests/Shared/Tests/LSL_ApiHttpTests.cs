@@ -27,6 +27,7 @@
 
 using Nini.Config;
 using System.Net;
+using System.Net.Http;
 
 using OpenMetaverse;
 
@@ -251,6 +252,88 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
                 Assert.Equal("GET", method);
                 Assert.Equal("", body);
             }
+        }
+
+        private string RequestUrl()
+        {
+            m_lslApi.llRequestURL();
+            string url = Parameter(m_engine.PostedEvents[m_scriptItem.ItemID][0], 2);
+            m_engine.ClearPostedEvents();
+            return url;
+        }
+
+        private static async Task<(int Status, string Body)> SendAsync(HttpMethod method, string url, string contentType = null)
+        {
+            using HttpClient client = new() { Timeout = TimeSpan.FromSeconds(10) };
+            using HttpRequestMessage request = new(method, url);
+            if (contentType is not null)
+                request.Content = new StringContent("{}", System.Text.Encoding.UTF8, contentType);
+            using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        }
+
+        [Theory]
+        [InlineData("application/json")]
+        [InlineData("text/plain")]
+        [InlineData("application/x-www-form-urlencoded")]
+        [InlineData(null)]
+        public async Task LlReleaseURL_ThenAnyRequest_IsAnswered404(string contentType)
+        {
+            string url = RequestUrl();
+            m_lslApi.llReleaseURL(url);
+
+            (int status, string body) = await SendAsync(contentType is null ? HttpMethod.Get : HttpMethod.Post, url, contentType);
+
+            Assert.Equal(404, status);
+            Assert.NotEmpty(body);
+        }
+
+        [Fact]
+        public async Task LlReleaseURL_WhileARequestWaits_AnswersIt404()
+        {
+            string url = RequestUrl();
+            m_engine.PostEventHook += (_, _) => m_lslApi.llReleaseURL(url);
+
+            (int status, _) = await SendAsync(HttpMethod.Get, url);
+
+            Assert.Equal(404, status);
+        }
+
+        [Fact]
+        public async Task LlHTTPResponse_ThenTheScriptGoes_StillSendsTheAnswer()
+        {
+            string url = RequestUrl();
+            m_engine.PostEventHook += (_, evp) =>
+            {
+                m_lslApi.llHTTPResponse(evp.Params[0].ToString(), 200, "goodbye");
+                m_urlModule.ScriptRemoved(m_scriptItem.ItemID);
+            };
+
+            Assert.Equal((200, "goodbye"), await SendAsync(HttpMethod.Get, url));
+        }
+
+        // SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader).
+        [Theory]
+        [InlineData("a=1&b=2", "a=1&b=2")]
+        [InlineData("name=Fish%20%26%20Chips%3D1", "name=Fish%20%26%20Chips%3D1")]
+        [InlineData("a=1+2&a=3", "a=1+2&a=3")]
+        [InlineData("flag&x=", "flag&x=")]
+        [InlineData("who?=me", "who?=me")]
+        [InlineData("", "")]
+        public async Task LlGetHTTPHeader_QueryString_IsTheTextAsSent(string sent, string expected)
+        {
+            string url = RequestUrl();
+            string got = null;
+            m_engine.PostEventHook += (_, evp) =>
+            {
+                string id = evp.Params[0].ToString();
+                got = m_lslApi.llGetHTTPHeader(id, "x-query-string");
+                m_lslApi.llHTTPResponse(id, 200, "ok");
+            };
+
+            await SendAsync(HttpMethod.Get, url + "/path" + (sent.Length > 0 ? "?" + sent : ""));
+
+            Assert.Equal(expected, got);
         }
 
         private void AssertHttpResponse(string uri, string expectedResponse)

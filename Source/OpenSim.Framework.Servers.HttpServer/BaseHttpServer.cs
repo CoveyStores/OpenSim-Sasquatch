@@ -586,6 +586,19 @@ public class BaseHttpServer : IHttpServer
                 }
                 psreq = null;
             }
+            else if (IsScriptUrlPath(request.UriPath))
+            {
+                // No poll handler, so the script that had this URL released it or is gone. HandleRequest would answer an
+                // empty 200 for most content types; SL answers 404.
+                if (osRequest.InputStream is not null && osRequest.InputStream.CanRead)
+                    osRequest.InputStream.Dispose();
+                new OSHttpResponse(osRequest)
+                {
+                    StatusCode = (int)HttpStatusCode.NotFound,
+                    ContentType = "text/plain",
+                    RawBuffer = Encoding.UTF8.GetBytes("Not Found")
+                }.Send();
+            }
             else
             {
                 HandleRequest(osRequest, new OSHttpResponse(osRequest));
@@ -1050,6 +1063,12 @@ public class BaseHttpServer : IHttpServer
         }
         streamHandler = null;
         return false;
+    }
+
+    /// <summary>Is this the path of an llRequestURL or llRequestSecureURL URL (UrlModule)?</summary>
+    private static bool IsScriptUrlPath(string path)
+    {
+        return path.StartsWith("/lslhttp/", StringComparison.Ordinal) || path.StartsWith("/lslhttps/", StringComparison.Ordinal);
     }
 
     private bool TryGetPollServiceHTTPHandler(string handlerKey, out PollServiceEventArgs oServiceEventArgs)

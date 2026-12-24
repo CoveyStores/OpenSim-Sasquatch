@@ -362,8 +362,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
             lock (m_RequestMap)
             {
-                foreach (UUID req in data.requests.Keys)
-                    m_RequestMap.Remove(req);
+                ForgetUnanswered(data);
             }
 
 //                m_log.LogDebug(
@@ -472,8 +471,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     removeURLs.Add(url.Key);
                     lock (m_RequestMap)
                     {
-                        foreach (UUID req in url.Value.requests.Keys)
-                            m_RequestMap.Remove(req);
+                        ForgetUnanswered(url.Value);
                     }
                 }
             }
@@ -497,8 +495,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     removeURLs.Add(url.Key);
                     lock (m_RequestMap)
                     {
-                        foreach (UUID req in url.Value.requests.Keys)
-                            m_RequestMap.Remove(req);
+                        ForgetUnanswered(url.Value);
                     }
                 }
             }
@@ -506,6 +503,34 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             foreach (string urlname in removeURLs)
                 m_UrlMap.Remove(urlname);
         }
+    }
+
+    /// <summary>
+    /// Drop the requests of a URL that is going away, but not one the script has already answered: that answer is still
+    /// to be sent, often by a script that answers and then resets or deletes its object. The caller holds m_RequestMap.
+    /// </summary>
+    private void ForgetUnanswered(UrlData data)
+    {
+        lock (data.requests)
+        {
+            foreach (RequestData request in data.requests.Values)
+            {
+                if (!request.requestDone)
+                    m_RequestMap.Remove(request.requestID);
+            }
+        }
+    }
+
+    /// <summary>The answer to a request whose URL no longer exists, as SL answers for a URL that is gone.</summary>
+    private static Hashtable UrlGone()
+    {
+        return new Hashtable()
+        {
+            ["int_response_code"] = (int)HttpStatusCode.NotFound,
+            ["str_response_string"] = "Not Found",
+            ["content_type"] = "text/plain",
+            ["keepalive"] = false
+        };
     }
 
     protected void RemoveUrl(UrlData data)
@@ -527,17 +552,14 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
     protected Hashtable NoEvents(UUID requestID, UUID sessionID)
     {
+        // The poll service calls this once, when the request's time is up, and sends what it returns. An empty table would
+        // be an empty 200, which the caller cannot tell from the script's own answer.
         UrlData url;
-        int startTime = 0;
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return new Hashtable();
-            startTime = url.requests[requestID].startTime;
+                return UrlGone();
         }
-
-        if (System.Environment.TickCount - startTime < 25000)
-            return new Hashtable();
 
         //remove from map
         lock (url.requests)
@@ -564,12 +586,12 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return false;
+                return true;    // the URL went away: GetEvents says so now, rather than when the time is up
         }
         lock (url.requests)
         {
             if (!url.requests.TryGetValue(requestID, out RequestData rd) || rd == null)
-                return false;
+                return true;
 
             if (System.Environment.TickCount - rd.startTime > 25000)
                 return true;
@@ -602,7 +624,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return new Hashtable();
+                return UrlGone();
         }
 
         RequestData requestData = null;
@@ -610,13 +632,11 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
         lock (url.requests)
         {
-            requestData = url.requests[requestID];
-            if (requestData == null)
-                return new Hashtable();
+            if (!url.requests.TryGetValue(requestID, out requestData) || requestData == null)
+                return UrlGone();
 
-            timeout = System.Environment.TickCount - requestData.startTime > 25000;
-            if (!requestData.requestDone && !timeout)
-                return new Hashtable();
+            // HasEvents said the script has answered or the time is up
+            timeout = !requestData.requestDone;
 
             url.requests.Remove(requestID);
             lock (m_RequestMap)
@@ -757,24 +777,11 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     }
                 }
 
-                NameValueCollection query = request.QueryString;
-                if (query.Count > 0)
-                {
-                    StringBuilder sb = new();
-                    for (int i = 0; i < query.Count; ++i)
-                    {
-                        string key = query.GetKey(i);
-                        if (string.IsNullOrEmpty(key))
-                            sb.AppendFormat("{0}&", query[i]);
-                        else
-                            sb.AppendFormat("{0}={1}&", key, query[i]);
-                    }
-                    if (sb.Length > 1)
-                        sb.Remove(sb.Length - 1, 1);
-                    requestData.headers["x-query-string"] = sb.ToString();
-                }
-                else
-                    requestData.headers["x-query-string"] = string.Empty;
+                // SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader). It is
+                // given as it was sent: decoding it here would turn an escaped & or = into one that separates values.
+                string sent = request.Url.OriginalString;
+                int queryStart = sent.IndexOf('?');
+                requestData.headers["x-query-string"] = queryStart < 0 ? string.Empty : sent[(queryStart + 1)..];
 
                 //if this machine is behind DNAT/port forwarding, currently this is being
                 //set to address of port forwarding router
