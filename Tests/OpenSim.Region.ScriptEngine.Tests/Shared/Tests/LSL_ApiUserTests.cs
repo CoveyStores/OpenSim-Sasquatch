@@ -97,6 +97,34 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.Equal(0, WaitForOnlineReply(scriptItem.ItemID));
         }
 
+        // SL: "TRUE ... if the object has no group and the argument is NULL_KEY" (https://wiki.secondlife.com/wiki/LlSameGroup).
+        [Theory]
+        [InlineData(false, 1)]
+        [InlineData(true, 0)]
+        public void LlSameGroup_NullKey_IsTrueOnlyWithoutAGroup(bool hasGroup, int expected)
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            so.RootPart.GroupID = hasGroup ? UUID.Random() : UUID.Zero;
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            Assert.Equal(expected, api.llSameGroup(ScriptBaseClass.NULL_KEY).value);
+        }
+
+        // SL: OBJECT_ACCOUNT_LEVEL is -1 for anything but an avatar (https://wiki.secondlife.com/wiki/LlGetObjectDetails).
+        [Fact]
+        public void LlGetObjectDetails_AccountLevelOfAnObject_IsMinusOne()
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            LSL_Types.list details = api.llGetObjectDetails(so.UUID.ToString(),
+                new LSL_Types.list(new LSL_Types.LSLInteger(ScriptBaseClass.OBJECT_ACCOUNT_LEVEL)));
+
+            Assert.Equal(-1, ((LSL_Types.LSLInteger)details.Data[0]).value);
+        }
+
         /// <summary>
         /// Waits up to 10 s for the one dataserver event a DATA_ONLINE request posts, returns its answer
         /// (0 or 1), and clears the posted events.

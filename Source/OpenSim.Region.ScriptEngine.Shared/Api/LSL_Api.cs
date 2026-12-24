@@ -7688,8 +7688,12 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llSameGroup(string id)
     {
-        if (!UUID.TryParse(id, out UUID uuid) || uuid.IsZero())
+        if (!UUID.TryParse(id, out UUID uuid))
             return 0;
+
+        // SL: an object with no group is in the same group as NULL_KEY (https://wiki.secondlife.com/wiki/LlSameGroup)
+        if (uuid.IsZero())
+            return m_host.ParentGroup.RootPart.GroupID.IsZero() ? 1 : 0;
 
         // Check if it's a group key
         if (uuid.Equals(m_host.ParentGroup.RootPart.GroupID))
@@ -16102,7 +16106,7 @@ public void llDetachFromAvatar()
                         ret.Add(new LSL_Integer(0));
                         break;
                     case ScriptBaseClass.OBJECT_ACCOUNT_LEVEL:
-                        ret.Add(new LSL_Integer(1));
+                        ret.Add(new LSL_Integer(-1)); // SL: -1 for anything but an avatar
                         break;
                     case ScriptBaseClass.OBJECT_MATERIAL:
                         ret.Add(new LSL_Integer(obj.Material));
