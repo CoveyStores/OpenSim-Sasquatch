@@ -926,10 +926,10 @@ such list.
 - `llGetObjectDetails`:
   - `OBJECT_PRIM_EQUIVALENCE` is the prim count, which is what this simulator's parcels count;
     `OBJECT_SERVER_COST` is 0;
-  - any `OBJECT_*` code not handled returns `OBJECT_UNKNOWN_DETAIL` (-1), as SL does for an
-    unknown code. That includes `OBJECT_PRIM_COUNT`, `OBJECT_TOTAL_INVENTORY_COUNT`,
-    `OBJECT_REZZER_KEY`, `OBJECT_CREATION_TIME`, `OBJECT_SIT_COUNT`, `OBJECT_TEXT`,
-    `OBJECT_SCALE` and others.
+  - `OBJECT_HEALTH`, `OBJECT_DAMAGE`, `OBJECT_DAMAGE_TYPE`, `OBJECT_PERMS` and
+    `OBJECT_PERMS_COMBINED` return `OBJECT_UNKNOWN_DETAIL` (-1), as for an unknown code. YEngine
+    is the same;
+  - `OBJECT_SELECT_COUNT` is always 0, and `OBJECT_ACCOUNT_LEVEL` is 1 for every avatar.
 - `iwReverseString` reverses UTF-16 code units, as Halcyon does: a character outside the
   Basic Multilingual Plane (most emoji) comes back as two broken halves, and a combining
   accent moves in front of the letter it belonged to.

@@ -121,6 +121,43 @@ public class ObjectRegionQueryTests
         Assert.IsType<float>(r.Api.llGetObjectDetails(sp.UUID.ToString(), ApiCallRig.L(OBJECT_BODY_SHAPE_TYPE)).Data[0]);
     }
 
+    // OBJECT_OMEGA (29) to OBJECT_VOLUME_DETECT (56); 50 to 54 (health, damage and permissions) are not known to either engine.
+    // https://wiki.secondlife.com/wiki/LlGetObjectDetails
+    [Fact]
+    public void LlGetObjectDetails_FlagsFromOmegaOn_OnAnObject()
+    {
+        using var r = new ApiCallRig();
+        var prim = r.H.Prim;
+        UUID rezzer = UUID.Random();
+        prim.ParentGroup.RezzerID = rezzer;
+        prim.SetText("hover", new Vector3(1f, 0f, 0f), 0.5);
+        prim.Scale = new Vector3(1f, 2f, 3f);
+        prim.Material = 3;
+        prim.CreationDate = 1700000000;
+
+        var d = r.Api.llGetObjectDetails(prim.UUID.ToString(), ApiCallRig.L(29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 44, 46, 47, 48, 55, 56));
+
+        Assert.Equal(new object[] { Vector3.Zero, 1, prim.Inventory.Count, rezzer.ToString(), "", 0, 0, "2023-11-14T22:13:20Z",
+            0, 0, 0, 0, -1, 3, "hover", prim.LinkNum, new Vector3(1f, 2f, 3f), new Vector3(1f, 0f, 0f), 0, 0 }, d.Data);
+        d = r.Api.llGetObjectDetails(prim.UUID.ToString(), ApiCallRig.L(43, 45, 49));
+        Assert.Equal(prim.ParentGroup.GetMass() * 100f, Assert.IsType<float>(d.Data[0]), 3);
+        Assert.EndsWith("Z", Assert.IsType<string>(d.Data[1]));
+        Assert.Equal(0.5f, Assert.IsType<float>(d.Data[2]), 2);
+    }
+
+    [Fact]
+    public void LlGetObjectDetails_FlagsFromOmegaOn_OnAnAvatar()
+    {
+        using var r = new ApiCallRig();
+        ScenePresence sp = r.AddAvatar();
+        sp.Grouptitle = "Tag";
+
+        var d = r.Api.llGetObjectDetails(sp.UUID.ToString(), ApiCallRig.L(29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 44, 45, 46, 48, 49, 55, 56));
+
+        Assert.Equal(new object[] { Vector3.Zero, 0, 0, sp.UUID.ToString(), "Tag", 0, OpenSim.Framework.Constants.MaxAgentAttachments, "",
+            0, 0, 0, 2, 1, (int)Material.Flesh, "", "", 0, Vector3.Zero, 1f, 0, 0 }, d.Data);
+    }
+
     [Fact]
     public void ASeatedAvatarsRootIsTheSeat()
     {
