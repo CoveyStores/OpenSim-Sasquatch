@@ -144,7 +144,7 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                         ConnectTimeout = TimeSpan.FromMilliseconds(httpTimeout),
                         PreAuthenticate = false,
                         UseCookies = false,
-                        MaxConnectionsPerServer = maxThreads < 10 ? maxThreads : 10,
+                        MaxConnectionsPerServer = maxThreads,
                         PooledConnectionLifetime = TimeSpan.FromMinutes(3)
                     };
                     //shhnc.SslOptions.ClientCertificates = null,
@@ -184,7 +184,7 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                         ConnectTimeout = TimeSpan.FromMilliseconds((double)httpTimeout),
                         PreAuthenticate = false,
                         UseCookies = false,
-                        MaxConnectionsPerServer = maxThreads < 10 ? maxThreads : 10,
+                        MaxConnectionsPerServer = maxThreads,
                         PooledConnectionLifetime = TimeSpan.FromMinutes(3)
                     };
 
@@ -426,6 +426,26 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                     case (int)HttpRequestConstants.HTTP_PRAGMA_NO_CACHE:
                         htc.HttpPragmaNoCache = (int.Parse(parameters[i + 1]) != 0);
                         break;
+
+                    case (int)HttpRequestConstants.HTTP_USER_AGENT:
+                        if (!HttpRequestUserAgent.IsValid(parameters[i + 1]))
+                        {
+                            m_log.LogWarning("[{0}]: request from item {1} refused: {2}",
+                                m_name, itemID, HttpRequestUserAgent.InvalidMessage);
+                            return UUID.Zero;
+                        }
+                        htc.HttpUserAgent = parameters[i + 1];
+                        break;
+
+                    case (int)HttpRequestConstants.HTTP_ACCEPT:
+                        if (!HttpRequestMimeType.IsValid(parameters[i + 1]))
+                        {
+                            m_log.LogWarning("[{0}]: request from item {1} refused: HTTP_ACCEPT is not a valid media type",
+                                m_name, itemID);
+                            return UUID.Zero;
+                        }
+                        htc.HttpAccept.Add(parameters[i + 1]);
+                        break;
                 }
             }
         }
@@ -576,6 +596,12 @@ public class HttpRequestClass : IHttpServiceRequest
 
     public bool HttpPragmaNoCache = false;
 
+    /// <summary>HTTP_USER_AGENT: added to the User-Agent the simulator sends.</summary>
+    public string HttpUserAgent;
+
+    /// <summary>HTTP_ACCEPT, one entry for each time it was given. Empty: any type is taken, as without it.</summary>
+    public readonly List<string> HttpAccept = new();
+
     // Request info
     public bool Finished { get; }
     public UUID ReqID { get; set; }
@@ -596,11 +622,48 @@ public class HttpRequestClass : IHttpServiceRequest
     public string ResponseBody { get; set; }
     public Dictionary<string, string> Headers;
     public int Status { get; set; }
+    public int BodyTruncatedAt { get; set; } = -1;
     public string Url;
 
     public void Process()
     {
-        HttpRequestModule.m_jobEngine?.QueueJob("", SendRequest);
+        JobEngine jobEngine = HttpRequestModule.m_jobEngine;
+        if (jobEngine is not null && !jobEngine.QueueJob("", SendRequest))
+        {
+            // The queue is full. The script holds this request's key, so it is owed an http_response like any other.
+            Status = 499;
+            ResponseBody = "Too many requests are waiting to be sent";
+            RequestModule.GotCompletedRequest(this);
+        }
+    }
+
+    private bool IsRedirect =>
+        Status == (int)HttpStatusCode.MovedPermanently ||
+        Status == (int)HttpStatusCode.Found ||
+        Status == (int)HttpStatusCode.SeeOther ||
+        Status == (int)HttpStatusCode.TemporaryRedirect;
+
+    /// <summary>
+    /// Is the response's Content-Type one the script named with HTTP_ACCEPT? "type/*" names every subtype. Parameters
+    /// such as the character set are not compared.
+    /// </summary>
+    private bool IsAcceptedType(HttpResponseMessage response)
+    {
+        if (HttpAccept.Count == 0)
+            return true;
+
+        string type = response.Content?.Headers.ContentType?.MediaType;
+        if (type is null)
+            return true;    // no Content-Type: SL treats the body as text
+
+        foreach (string accept in HttpAccept)
+        {
+            string wanted = accept.Split(';')[0].Trim();
+            if (wanted == "*/*" || wanted.Equals(type, StringComparison.OrdinalIgnoreCase) ||
+                    (wanted.EndsWith("/*") && type.StartsWith(wanted[..^1], StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
     }
 
     public void SendRequest()
@@ -628,6 +691,21 @@ public class HttpRequestClass : IHttpServiceRequest
             foreach (KeyValuePair<string, string> entry in Headers)
                 AddHeader(entry.Key, entry.Value, request);
 
+            if (HttpUserAgent is not null)
+            {
+                // SL: "The user agent value is appended to the one generated by LSL itself."
+                Headers.TryGetValue("User-Agent", out string own);
+                request.Headers.Remove("User-Agent");
+                request.Headers.TryAddWithoutValidation("User-Agent",
+                    string.IsNullOrEmpty(own) ? HttpUserAgent : own + " " + HttpUserAgent);
+            }
+
+            if (HttpAccept.Count > 0)
+            {
+                request.Headers.Remove("Accept");
+                request.Headers.TryAddWithoutValidation("Accept", string.Join(", ", HttpAccept));
+            }
+
             if (HttpPragmaNoCache)
                 request.Headers.TryAddWithoutValidation("Pragma", "no-cache");
 
@@ -643,13 +721,21 @@ public class HttpRequestClass : IHttpServiceRequest
             if (Removed)
                 return;
 
-            responseMessage = client.Send(request, HttpCompletionOption.ResponseHeadersRead);
-            
+            // The client's own timeout ends with the response headers. This one covers the body too: a server that stops
+            // part way through it would otherwise hold one of the few workers for as long as it liked.
+            using CancellationTokenSource deadline = new(client.Timeout);
+            responseMessage = client.Send(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+
             if (Removed)
                 return;
 
             Status = (int)responseMessage.StatusCode;
-            if (responseMessage.Content is not null)
+            if (!IsRedirect && !IsAcceptedType(responseMessage))
+            {
+                Status = (int)HttpStatusCode.UnsupportedMediaType;
+                ResponseBody = "Unsupported or unknown Content-Type.";
+            }
+            else if (responseMessage.Content is not null)
             {
                 int len;
                 if(responseMessage.Content.Headers is not null && responseMessage.Content.Headers.ContentLength is long l)
@@ -657,8 +743,10 @@ public class HttpRequestClass : IHttpServiceRequest
                 else
                     len = -1;
 
-                using CancellationTokenSource cts = new(30000);
-                Stream resStream = responseMessage.Content.ReadAsStream(cts.Token);
+                // A synchronous read takes no token: closing the response is what ends it.
+                using CancellationTokenRegistration closeAtDeadline =
+                    deadline.Token.Register(static r => ((HttpResponseMessage)r).Dispose(), responseMessage);
+                Stream resStream = responseMessage.Content.ReadAsStream(deadline.Token);
                 if(resStream is not null)
                 {
                     int maxBytes =  (len < 0  || len > HttpBodyMaxLen) ? HttpBodyMaxLen : len;
@@ -671,6 +759,9 @@ public class HttpRequestClass : IHttpServiceRequest
                         count = resStream.Read(buf, totalBodyBytes, maxBytes - totalBodyBytes);
                         totalBodyBytes += count;
                     } while (count > 0 && totalBodyBytes < maxBytes); // any more data to read?
+
+                    if (totalBodyBytes == HttpBodyMaxLen && (len > HttpBodyMaxLen || (len < 0 && resStream.ReadByte() >= 0)))
+                        BodyTruncatedAt = totalBodyBytes;
                     resStream.Dispose();
 
                     if (totalBodyBytes > 0)
@@ -689,17 +780,17 @@ public class HttpRequestClass : IHttpServiceRequest
         //catch (Exception e)
         catch
         {
-            // Don't crash on anything else
+            // Don't crash on anything else. A body that failed or timed out part way is a failed request, whatever
+            // status its headers gave.
+            if (!IsRedirect)
+                Status = 499;
         }
         finally
         {
             if (!Removed)
             {
                 // We need to resubmit ?
-                if (Status == (int)HttpStatusCode.MovedPermanently ||
-                        Status == (int)HttpStatusCode.Found ||
-                        Status == (int)HttpStatusCode.SeeOther ||
-                        Status == (int)HttpStatusCode.TemporaryRedirect)
+                if (IsRedirect)
                 {
                     if (Redirects >= MaxRedirects)
                     {
@@ -746,6 +837,7 @@ public class HttpRequestClass : IHttpServiceRequest
                                     Url = locationUri.AbsoluteUri;
                                     Redirects++;
                                     ResponseBody = null;
+                                    BodyTruncatedAt = -1;
 
                                     //m_log.LogDebug("Redirecting to [{0}]", Url);
 
@@ -771,7 +863,7 @@ public class HttpRequestClass : IHttpServiceRequest
                 }
             }
             responseMessage?.Dispose();
-            request.Dispose();
+            request?.Dispose();
         }
     }
 
