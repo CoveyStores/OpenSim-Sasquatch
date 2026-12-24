@@ -174,9 +174,9 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
   (`[Network] OutboundDisallowForUserScripts`).
 
 ### Values that differ from SL
-- `llHash` uses the DJB2 hash. SL uses SDBM
-  ([LlHash](https://wiki.secondlife.com/wiki/LlHash)), so the values differ from SL's (and
-  from YEngine's, which follows SL).
+- `llComputeHash` `"md5_sha1"` gives the MD5 followed by the SHA-1 (72 hex characters), as
+  YEngine and OpenSSL do. The SL wiki names the algorithm without describing its result
+  ([LlComputeHash](https://wiki.secondlife.com/wiki/LlComputeHash)).
 - `llGetEnv` ([LlGetEnv](https://wiki.secondlife.com/wiki/LlGetEnv)):
   - `dynamic_pathfinding` is always `"disabled"`;
   - `region_cpu_ratio` is always `"1"`.
@@ -927,7 +927,6 @@ such list.
     unknown code. That includes `OBJECT_PRIM_COUNT`, `OBJECT_TOTAL_INVENTORY_COUNT`,
     `OBJECT_REZZER_KEY`, `OBJECT_CREATION_TIME`, `OBJECT_SIT_COUNT`, `OBJECT_TEXT`,
     `OBJECT_SCALE` and others.
-- `llHash`: see section 1.
 - `iwReverseString` reverses UTF-16 code units, as Halcyon does: a character outside the
   Basic Multilingual Plane (most emoji) comes back as two broken halves, and a combining
   accent moves in front of the letter it belonged to.

@@ -15732,14 +15732,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     using (var alg = System.Security.Cryptography.SHA512.Create())
                         hash = alg.ComputeHash(data);
                     break;
+                case "sha224":
+                    // .NET has no SHA-224: the class YEngine's llComputeHash uses
+                    using (var alg = OpenSim.Region.ScriptEngine.Shared.Api.SHA224.Create())
+                        hash = alg.ComputeHash(data);
+                    break;
                 case "md5_sha1":
-                    // SL-specific: MD5 hash of the input, then SHA1 hash of that MD5 hex string
-                    byte[] md5Hash;
-                    using (var md5 = System.Security.Cryptography.MD5.Create())
-                        md5Hash = md5.ComputeHash(data);
-                    string md5Hex = BitConverter.ToString(md5Hash).Replace("-", "").ToLower();
-                    using (var sha1 = System.Security.Cryptography.SHA1.Create())
-                        hash = sha1.ComputeHash(System.Text.Encoding.UTF8.GetBytes(md5Hex));
+                    // OpenSSL's digest of that name, as YEngine: the MD5 of the input followed by its SHA-1, 36 bytes
+                    hash = [.. System.Security.Cryptography.MD5.HashData(data), .. System.Security.Cryptography.SHA1.HashData(data)];
                     break;
                 default:
                     ShoutError("llComputeHash: unsupported algorithm '" + algorithm + "'");
@@ -21203,14 +21203,23 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // ── 643: llHash ──
         public int llHash(string src)
         {
-            // SL-compatible fast integer hash of a string
-            // Uses DJB2 algorithm to match SL behavior
+            // SL uses SDBM, one step for each character as llOrd numbers it (https://wiki.secondlife.com/wiki/LlHash):
+            // hash = ord + (hash << 6) + (hash << 16) - hash, which is ord + hash * 65599. A pair of surrogates is one
+            // character; one without its partner gives 0, as YEngine's llHash does.
             if (string.IsNullOrEmpty(src)) return 0;
             unchecked
             {
-                int hash = 5381;
-                foreach (char c in src)
-                    hash = ((hash << 5) + hash) + c;
+                int hash = 0;
+                for (int i = 0; i < src.Length; i++)
+                {
+                    int ord = src[i];
+                    if (char.IsSurrogate(src[i]))
+                    {
+                        if (i + 1 >= src.Length || !char.IsSurrogatePair(src[i], src[i + 1])) return 0;
+                        ord = char.ConvertToUtf32(src[i], src[++i]);
+                    }
+                    hash = hash * 65599 + ord;
+                }
                 return hash;
             }
         }
