@@ -118,6 +118,41 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.Equal(1, WaitForOnlineReply(scriptItem.ItemID));
         }
 
+        // The simulator can hold an avatar as unknown, after an account lookup that failed for example. The presence service
+        // having a session for it is answer enough; without one the script still gets no event, as for a key that is nobody's.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void LlRequestAgentDataOnline_AnAvatarTheSimulatorDoesNotKnow_IsAnsweredWhenItHasASession(bool online)
+        {
+            UUID userId = UUID.Random();
+            UUID session = UUID.Random();
+            if (online)
+            {
+                ((LocalPresenceServicesConnector)m_scene.PresenceService).m_PresenceService.LoginAgent(userId.ToString(), session, UUID.Random());
+                m_scene.PresenceService.ReportAgent(session, UUID.Random());
+            }
+            SceneObjectPart part = SceneHelpers.AddSceneObject(m_scene).RootPart;
+            TaskInventoryItem scriptItem = TaskInventoryHelpers.AddScript(m_scene.AssetService, part);
+            LSL_Api api = new();
+            api.Initialize(m_engine, part, scriptItem);
+            FireAndForgetMethod before = Util.FireAndForgetMethod;
+            Util.FireAndForgetMethod = FireAndForgetMethod.RegressionTest;   // the lookup runs inside the call
+            try
+            {
+                api.llRequestAgentData(userId.ToString(), ScriptBaseClass.DATA_ONLINE);
+            }
+            finally
+            {
+                Util.FireAndForgetMethod = before;
+            }
+
+            if (online)
+                Assert.Equal(1, WaitForOnlineReply(scriptItem.ItemID));
+            else
+                Assert.False(m_engine.PostedEvents.ContainsKey(scriptItem.ItemID));
+        }
+
         // SL: "TRUE ... if the object has no group and the argument is NULL_KEY" (https://wiki.secondlife.com/wiki/LlSameGroup).
         [Theory]
         [InlineData(false, 1)]
