@@ -168,7 +168,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         else
             TotalUrls = DefaultTotalUrls;
 
-        SecondLifeQueryString = llFunctionsConfig?.GetBoolean("SecondLifeQueryString", false) ?? false;
+        SecondLifeHttpIn = llFunctionsConfig?.GetBoolean("SecondLifeHttpIn", false) ?? false;
 
         SecondLifeLimits = SecondLifeHttpLimitSettings.FromConfig(config);
     }
@@ -180,10 +180,14 @@ public class UrlModule : ISharedRegionModule, IUrlModule
     public SecondLifeHttpLimitSettings SecondLifeLimits { get; set; }
 
     /// <summary>
-    /// [LL-Functions] SecondLifeQueryString: when on, llGetHTTPHeader's x-query-string is the query string as it was sent,
-    /// as in Second Life. Off, it is put together from the decoded values, which existing content may rely on.
+    /// [LL-Functions] SecondLifeHttpIn: when on, llGetHTTPHeader's x-query-string is the query string as it was sent, and
+    /// a request the script never answers gets a 504, as in Second Life. Off, the query string is put together from the
+    /// decoded values and the unanswered request gets a 500, which existing content may rely on.
     /// </summary>
-    public bool SecondLifeQueryString { get; set; }
+    public bool SecondLifeHttpIn { get; set; }
+
+    /// <summary>How long a request to a script's URL waits for llHTTPResponse, in milliseconds.</summary>
+    public int ResponseTimeoutMs { get; set; } = 25000;
 
     public void PostInitialise()
     {
@@ -286,7 +290,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             string uri = "/lslhttp/" + urlcode.ToString();
 
             PollServiceEventArgs args
-                = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, 25000);
+                = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, ResponseTimeoutMs);
 
             m_HttpServer.AddPollServiceHTTPHandlerVarPath(args);
 
@@ -354,7 +358,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
             string uri = "/lslhttps/" + urlcode.ToString();
 
-            PollServiceEventArgs args = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, 25000);
+            PollServiceEventArgs args = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, ResponseTimeoutMs);
             m_HttpsServer.AddPollServiceHTTPHandlerVarPath(args);
 
             //m_log.LogDebug(
@@ -538,13 +542,16 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         }
     }
 
-    /// <summary>The answer to a request whose URL no longer exists, as SL answers for a URL that is gone.</summary>
-    private static Hashtable UrlGone()
+    /// <summary>
+    /// The answer to a request the script did not answer in time, and to one whose URL went away while it waited: Second
+    /// Life lets that one wait as long and answers it the same (seen on a main grid region, server 2026-11-24).
+    /// </summary>
+    private Hashtable NotAnswered()
     {
         return new Hashtable()
         {
-            ["int_response_code"] = (int)HttpStatusCode.NotFound,
-            ["str_response_string"] = "Not Found",
+            ["int_response_code"] = (int)(SecondLifeHttpIn ? HttpStatusCode.GatewayTimeout : HttpStatusCode.InternalServerError),
+            ["str_response_string"] = SecondLifeHttpIn ? "Timed out waiting for response from internal server." : "Script timeout",
             ["content_type"] = "text/plain",
             ["keepalive"] = false
         };
@@ -606,7 +613,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return UrlGone();
+                return NotAnswered();
         }
 
         //remove from map
@@ -619,13 +626,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             m_RequestMap.Remove(requestID);
         }
 
-        return new Hashtable()
-        {
-            ["int_response_code"] = 500,
-            ["str_response_string"] = "Script timeout",
-            ["content_type"] = "text/plain",
-            ["keepalive"] = false
-        };
+        return NotAnswered();
     }
 
     protected bool HasEvents(UUID requestID, UUID sessionID)
@@ -634,14 +635,14 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return true;    // the URL went away: GetEvents says so now, rather than when the time is up
+                return false;    // the URL went away: NoEvents answers when the time is up
         }
         lock (url.requests)
         {
             if (!url.requests.TryGetValue(requestID, out RequestData rd) || rd == null)
-                return true;
+                return false;
 
-            if (System.Environment.TickCount - rd.startTime > 25000)
+            if (System.Environment.TickCount - rd.startTime > ResponseTimeoutMs)
                 return true;
 
             return rd.requestDone;
@@ -672,7 +673,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return UrlGone();
+                return NotAnswered();
         }
 
         RequestData requestData = null;
@@ -681,7 +682,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (url.requests)
         {
             if (!url.requests.TryGetValue(requestID, out requestData) || requestData == null)
-                return UrlGone();
+                return NotAnswered();
 
             // HasEvents said the script has answered or the time is up
             timeout = !requestData.requestDone;
@@ -694,15 +695,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         }
 
         if (timeout)
-        {
-            return new Hashtable()
-            {
-                ["int_response_code"] = 500,
-                ["str_response_string"] = "Script timeout",
-                ["content_type"] = "text/plain",
-                ["keepalive"] = false
-            };
-        }
+            return NotAnswered();
 
         Hashtable headers = new();
         if(url.scene is not null)
@@ -825,7 +818,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     }
                 }
 
-                requestData.headers["x-query-string"] = SecondLifeQueryString
+                requestData.headers["x-query-string"] = SecondLifeHttpIn
                     ? QueryStringAsSent(request) : DecodedQueryString(request);
 
                 //if this machine is behind DNAT/port forwarding, currently this is being

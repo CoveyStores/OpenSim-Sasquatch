@@ -369,15 +369,27 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.NotEmpty(body);
         }
 
-        [Fact]
-        public async Task LlReleaseURL_WhileARequestWaits_AnswersIt404()
+        // Second Life answers a request nobody answers, and one whose URL is released while it waits, with the same 504 when
+        // the time is up (measured on the main grid). OpenSimulator's status for it is 500.
+        [Theory]
+        [InlineData(false, false, 500, "Script timeout")]
+        [InlineData(true, false, 500, "Script timeout")]
+        [InlineData(false, true, 504, "Timed out waiting for response from internal server.")]
+        [InlineData(true, true, 504, "Timed out waiting for response from internal server.")]
+        public async Task ARequestTheScriptDoesNotAnswer_IsAnsweredWhenTheTimeIsUp(
+            bool releaseTheUrl, bool secondLifeHttpIn, int expectedStatus, string expectedBody)
         {
+            m_urlModule.ResponseTimeoutMs = 2000;
+            m_urlModule.SecondLifeHttpIn = secondLifeHttpIn;
             string url = RequestUrl();
-            m_engine.PostEventHook += (_, _) => m_lslApi.llReleaseURL(url);
+            if (releaseTheUrl)
+                m_engine.PostEventHook += (_, _) => m_lslApi.llReleaseURL(url);
+            System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
 
-            (int status, _) = await SendAsync(HttpMethod.Get, url);
+            (int status, string body) = await SendAsync(HttpMethod.Get, url);
 
-            Assert.Equal(404, status);
+            Assert.Equal((expectedStatus, expectedBody), (status, body));
+            Assert.True(waited.ElapsedMilliseconds >= 1500, $"answered after {waited.ElapsedMilliseconds} ms");
         }
 
         [Fact]
@@ -393,7 +405,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.Equal((200, "goodbye"), await SendAsync(HttpMethod.Get, url));
         }
 
-        // Without [LL-Functions] SecondLifeQueryString: decoded, as OpenSimulator has always given it.
+        // Without [LL-Functions] SecondLifeHttpIn: decoded, as OpenSimulator has always given it.
         [Theory]
         [InlineData("a=1&b=2", "a=1&b=2")]
         [InlineData("name=Fish%20%26%20Chips%3D1", "name=Fish & Chips=1")]
@@ -407,17 +419,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         [InlineData(null, false)]
         [InlineData("false", false)]
         [InlineData("true", true)]
-        public void SecondLifeQueryString_IsReadFromLlFunctions(string setting, bool expected)
+        public void SecondLifeHttpIn_IsReadFromLlFunctions(string setting, bool expected)
         {
             IConfigSource config = new IniConfigSource();
             config.AddConfig("Network").Set("ExternalHostNameForLSL", "127.0.0.1");
             if (setting != null)
-                config.AddConfig("LL-Functions").Set("SecondLifeQueryString", setting);
+                config.AddConfig("LL-Functions").Set("SecondLifeHttpIn", setting);
             UrlModule module = new();
 
             module.Initialise(config);
 
-            Assert.Equal(expected, module.SecondLifeQueryString);
+            Assert.Equal(expected, module.SecondLifeHttpIn);
         }
 
         // With it, SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader).
@@ -430,7 +442,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         [InlineData("", "")]
         public async Task LlGetHTTPHeader_QueryStringWithTheSetting_IsTheTextAsSent(string sent, string expected)
         {
-            m_urlModule.SecondLifeQueryString = true;
+            m_urlModule.SecondLifeHttpIn = true;
 
             Assert.Equal(expected, await QueryStringTheScriptSees(sent));
         }

@@ -183,7 +183,8 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
   differ from theirs. The setting is off by default because content may have stored the values.
 - `llComputeHash` `"md5_sha1"` gives the SHA-1 of the MD5's hex text, unless `SecondLifeHash` is
   on. With it, it gives the MD5 followed by the SHA-1 (72 hex characters), as
-  YEngine and OpenSSL do. The SL wiki names the algorithm without describing its result
+  YEngine and OpenSSL do, and as a script on SL's main grid was given. The SL wiki names the
+  algorithm without describing its result
   ([LlComputeHash](https://wiki.secondlife.com/wiki/LlComputeHash)).
 - `llGetEnv` ([LlGetEnv](https://wiki.secondlife.com/wiki/LlGetEnv)):
   - `dynamic_pathfinding` is always `"disabled"`;

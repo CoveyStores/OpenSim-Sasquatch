@@ -843,8 +843,8 @@
     ;# {SecondLifeUsernames} {} {Give "first.last" from llGetUsername and llRequestUsername on Phlox?} {true false} false
     ; SecondLifeUsernames = false
 
-    ;# {SecondLifeQueryString} {} {Give scripts x-query-string as it was sent, not decoded?} {true false} false
-    ; SecondLifeQueryString = false
+    ;# {SecondLifeHttpIn} {} {Give x-query-string as sent, and 504 for a request a script never answers?} {true false} false
+    ; SecondLifeHttpIn = false
 
 
 [ScriptsHttpRequestModule]
