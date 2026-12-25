@@ -15201,7 +15201,7 @@ public void llDetachFromAvatar()
         if(httpScriptMod == null)
             return string.Empty;
 
-        if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID))
+        if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID, m_item.ItemID))
         {
             if (HttpVerboseThrottle(parameters))
                 ReportError("llHTTPRequest", "request throttled: too many HTTP requests from this object or owner.");

@@ -37,6 +37,7 @@ using OpenSim.Framework.Servers;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.CoreModules.Scripting.HttpRequest;
 
 using Microsoft.Extensions.Logging;
 
@@ -166,7 +167,15 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             TotalUrls = llFunctionsConfig.GetInt("max_external_urls_per_simulator", DefaultTotalUrls);
         else
             TotalUrls = DefaultTotalUrls;
+
+        SecondLifeLimits = SecondLifeHttpLimitSettings.FromConfig(config);
     }
+
+    /// <summary>
+    /// [ScriptsHttpRequestModule] SecondLifeLimits: when on, an incoming request's body is cut to IncomingBodyBytes and a
+    /// URL with IncomingWaiting requests already waiting for the script answers 503, as Second Life does. Null when off.
+    /// </summary>
+    public SecondLifeHttpLimitSettings SecondLifeLimits { get; set; }
 
     public void PostInitialise()
     {
@@ -792,6 +801,13 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                 //requestData.ev = new ManualResetEvent(false);
                 lock (url.requests)
                 {
+                    // Second Life: "a cap of 64 in flight requests per script"; over it the simulator answers 503.
+                    // Counted per URL here, which is the same for the usual script with one URL.
+                    if (SecondLifeLimits is not null && url.requests.Count >= SecondLifeLimits.IncomingWaiting)
+                    {
+                        request.InputStream.Dispose();
+                        return errorResponse(request, (int)HttpStatusCode.ServiceUnavailable);
+                    }
                     url.requests.Add(requestID, requestData);
                 }
                 lock (m_RequestMap)
@@ -803,8 +819,13 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                 string requestBody;
                 if (request.InputStream.Length > 0)
                 {
-                    using (StreamReader reader = new(request.InputStream, Encoding.UTF8))
-                        requestBody = reader.ReadToEnd();
+                    if (SecondLifeLimits is not null)
+                        requestBody = IncomingBody.Read(request.InputStream, SecondLifeLimits.IncomingBodyBytes);
+                    else
+                    {
+                        using (StreamReader reader = new(request.InputStream, Encoding.UTF8))
+                            requestBody = reader.ReadToEnd();
+                    }
                 }
                 else
                     requestBody = string.Empty;

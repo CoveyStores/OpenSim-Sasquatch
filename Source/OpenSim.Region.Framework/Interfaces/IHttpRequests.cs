@@ -174,5 +174,12 @@ public interface IHttpRequestModule
     IHttpServiceRequest GetNextCompletedRequest();
     void RemoveCompletedRequest(UUID id);
     bool CheckThrottle(uint localID, UUID onerID);
+
+    /// <summary>
+    /// CheckThrottle for one script, which also refuses a script that is stopped for its error answers when the
+    /// region keeps Second Life's limits ([ScriptsHttpRequestModule] SecondLifeLimits). A module without per-script
+    /// limits answers as CheckThrottle.
+    /// </summary>
+    bool CheckThrottle(uint localID, UUID ownerID, UUID itemID) => CheckThrottle(localID, ownerID);
     bool CheckAllowed(Uri url);
 }

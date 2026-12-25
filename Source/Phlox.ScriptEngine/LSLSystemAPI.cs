@@ -11950,6 +11950,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return World.PhysicsScene?.EngineType ?? "unknown";
         }
 
+        /// <summary>OSSL_Api.osGetEconomyModule - None. The money module the region loaded, or "" when it has none.</summary>
+        public string osGetEconomyModule()
+        {
+            OsslCheck(OpenSim.Region.ScriptEngine.Shared.Api.Interfaces.ThreatLevel.None, "osGetEconomyModule");
+            return EconomyModuleName.Of(World?.RequestModuleInterface<IMoneyModule>());
+        }
+
         /// <summary>OSSL_Api.cs:2064 - bare CheckThreatLevel.</summary>
         public string osGetPhysicsEngineName()
         {
@@ -14901,7 +14908,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             bool backPressure = m_ScriptEngine?.HttpInFlightThrottle ?? false;
             if (backPressure) HttpQueuePressureSleep();
 
-            if (!httpMod.CheckThrottle(m_localID, m_host.OwnerID))
+            if (!httpMod.CheckThrottle(m_localID, m_host.OwnerID, m_itemID))
             {
                 // SL: HTTP_VERBOSE_THROTTLE "If TRUE, shout error messages to DEBUG_CHANNEL if the outgoing request
                 // rate exceeds the server limit", TRUE unless the script sets it.
