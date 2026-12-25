@@ -171,6 +171,14 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public bool AutomaticLinkPermission { get; private set; }
 
+        /// <summary>[LL-Functions] SecondLifeHash: llHash is SDBM, and llComputeHash's md5_sha1 is the MD5 followed by the
+        /// SHA-1. Off by default, because content may have stored the values Phlox gave before.</summary>
+        public bool SecondLifeHash { get; private set; }
+
+        /// <summary>[LL-Functions] SecondLifeUsernames: llGetUsername and llRequestUsername give "first.last" as Second
+        /// Life and YEngine do. Off by default, because content may compare them with "First Last".</summary>
+        public bool SecondLifeUsernames { get; private set; }
+
         /// <summary>
         /// Halcyon's reset throttle (LSLSystemAPI.ThrottleScriptResets): more than 5 resets of one script in one
         /// second puts it to sleep for 5 s, with a warning once an hour. [InWorldz.Phlox] ResetThrottle, default true: one of
@@ -297,6 +305,8 @@ namespace Phlox.ScriptEngine
             AllowGodFunctions = m_Config.GetBoolean("AllowGodFunctions",
                 config.Configs["YEngine"]?.GetBoolean("AllowGodFunctions", false) ?? false);
             AutomaticLinkPermission = config.Configs["YEngine"]?.GetBoolean("AutomaticLinkPermission", false) ?? false;
+            SecondLifeHash = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeHash", false) ?? false;
+            SecondLifeUsernames = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeUsernames", false) ?? false;
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);

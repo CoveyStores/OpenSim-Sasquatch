@@ -833,6 +833,20 @@
     ;; Any of these 3 variables above can be overriden in any of the service sections.
 
 
+[LL-Functions]
+    ;; Off, each of these keeps the results existing OpenSimulator content may rely on. On, scripts get Second Life's.
+    ;; For a region whose scripts are written for Second Life, such as a test grid.
+
+    ;# {SecondLifeHash} {} {Give Second Life's llHash and md5_sha1 values on Phlox?} {true false} false
+    ; SecondLifeHash = false
+
+    ;# {SecondLifeUsernames} {} {Give "first.last" from llGetUsername and llRequestUsername on Phlox?} {true false} false
+    ; SecondLifeUsernames = false
+
+    ;# {SecondLifeQueryString} {} {Give scripts x-query-string as it was sent, not decoded?} {true false} false
+    ; SecondLifeQueryString = false
+
+
 [ScriptsHttpRequestModule]
     ;# {SecondLifeLimits} {} {Use Second Life's HTTP limits for scripts?} {true false} false
     ;; Off keeps OpenSimulator's own llHTTPRequest throttle. On, outgoing requests count as Second Life counts

@@ -393,7 +393,34 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.Equal((200, "goodbye"), await SendAsync(HttpMethod.Get, url));
         }
 
-        // SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader).
+        // Without [LL-Functions] SecondLifeQueryString: decoded, as OpenSimulator has always given it.
+        [Theory]
+        [InlineData("a=1&b=2", "a=1&b=2")]
+        [InlineData("name=Fish%20%26%20Chips%3D1", "name=Fish & Chips=1")]
+        [InlineData("", "")]
+        public async Task LlGetHTTPHeader_QueryStringWithoutTheSetting_IsDecoded(string sent, string expected)
+        {
+            Assert.Equal(expected, await QueryStringTheScriptSees(sent));
+        }
+
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData("false", false)]
+        [InlineData("true", true)]
+        public void SecondLifeQueryString_IsReadFromLlFunctions(string setting, bool expected)
+        {
+            IConfigSource config = new IniConfigSource();
+            config.AddConfig("Network").Set("ExternalHostNameForLSL", "127.0.0.1");
+            if (setting != null)
+                config.AddConfig("LL-Functions").Set("SecondLifeQueryString", setting);
+            UrlModule module = new();
+
+            module.Initialise(config);
+
+            Assert.Equal(expected, module.SecondLifeQueryString);
+        }
+
+        // With it, SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader).
         [Theory]
         [InlineData("a=1&b=2", "a=1&b=2")]
         [InlineData("name=Fish%20%26%20Chips%3D1", "name=Fish%20%26%20Chips%3D1")]
@@ -401,7 +428,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         [InlineData("flag&x=", "flag&x=")]
         [InlineData("who?=me", "who?=me")]
         [InlineData("", "")]
-        public async Task LlGetHTTPHeader_QueryString_IsTheTextAsSent(string sent, string expected)
+        public async Task LlGetHTTPHeader_QueryStringWithTheSetting_IsTheTextAsSent(string sent, string expected)
+        {
+            m_urlModule.SecondLifeQueryString = true;
+
+            Assert.Equal(expected, await QueryStringTheScriptSees(sent));
+        }
+
+        private async Task<string> QueryStringTheScriptSees(string sent)
         {
             string url = RequestUrl();
             string got = null;
@@ -414,7 +448,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
 
             await SendAsync(HttpMethod.Get, url + "/path" + (sent.Length > 0 ? "?" + sent : ""));
 
-            Assert.Equal(expected, got);
+            return got;
         }
 
         private void AssertHttpResponse(string uri, string expectedResponse)

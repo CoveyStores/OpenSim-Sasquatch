@@ -4887,11 +4887,14 @@ namespace Phlox.ScriptEngine
         public void llRequestDisplayName(string id) => RequestName(id, name => name);
 
         /// <summary>
-        /// The username of an account name, as YEngine writes it (LSL_Api.Name2Username): "first.last" in lower case, or
-        /// "first" for a last name of Resident (https://wiki.secondlife.com/wiki/LlGetUsername).
+        /// The username of an account name. Phlox has always given the account name itself, "First Last", and content may
+        /// rely on that. With [LL-Functions] SecondLifeUsernames it is as YEngine writes it (LSL_Api.Name2Username):
+        /// "first.last" in lower case, or "first" for a last name of Resident
+        /// (https://wiki.secondlife.com/wiki/LlGetUsername).
         /// </summary>
-        private static string ToUsername(string name)
+        private string ToUsername(string name)
         {
+            if (m_ScriptEngine == null || !m_ScriptEngine.SecondLifeUsernames) return name;
             string[] parts = name.Split(' ');
             return (parts.Length > 1 && parts[1] == "Resident" ? parts[0] : name.Replace(' ', '.')).ToLowerInvariant();
         }
@@ -15841,8 +15844,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         hash = alg.ComputeHash(data);
                     break;
                 case "md5_sha1":
-                    // OpenSSL's digest of that name, as YEngine: the MD5 of the input followed by its SHA-1, 36 bytes
-                    hash = [.. System.Security.Cryptography.MD5.HashData(data), .. System.Security.Cryptography.SHA1.HashData(data)];
+                    // With [LL-Functions] SecondLifeHash, OpenSSL's digest of that name, as YEngine: the MD5 of the input
+                    // followed by its SHA-1, 36 bytes. Without it, as Phlox has always had it: the SHA-1 of the MD5's hex.
+                    byte[] md5 = System.Security.Cryptography.MD5.HashData(data);
+                    hash = SecondLifeHash
+                        ? [.. md5, .. System.Security.Cryptography.SHA1.HashData(data)]
+                        : System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(Convert.ToHexStringLower(md5)));
                     break;
                 default:
                     ShoutError("llComputeHash: unsupported algorithm '" + algorithm + "'");
@@ -21304,15 +21311,25 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // ══════════════════════════════════════════════════════════════════════
 
         // ── 643: llHash ──
+        private bool SecondLifeHash => m_ScriptEngine != null && m_ScriptEngine.SecondLifeHash;
+
         public int llHash(string src)
         {
             // SL uses SDBM, one step for each character as llOrd numbers it (https://wiki.secondlife.com/wiki/LlHash):
             // hash = ord + (hash << 6) + (hash << 16) - hash, which is ord + hash * 65599. A pair of surrogates is one
-            // character; one without its partner gives 0, as YEngine's llHash does.
+            // character; one without its partner gives 0, as YEngine's llHash does. Phlox has always used DJB2, and content
+            // may have stored its values, so Second Life's are opt-in ([LL-Functions] SecondLifeHash).
             if (string.IsNullOrEmpty(src)) return 0;
             unchecked
             {
                 int hash = 0;
+                if (!SecondLifeHash)
+                {
+                    hash = 5381;
+                    foreach (char c in src)
+                        hash = ((hash << 5) + hash) + c;
+                    return hash;
+                }
                 for (int i = 0; i < src.Length; i++)
                 {
                     int ord = src[i];

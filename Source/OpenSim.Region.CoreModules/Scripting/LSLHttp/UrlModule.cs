@@ -168,6 +168,8 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         else
             TotalUrls = DefaultTotalUrls;
 
+        SecondLifeQueryString = llFunctionsConfig?.GetBoolean("SecondLifeQueryString", false) ?? false;
+
         SecondLifeLimits = SecondLifeHttpLimitSettings.FromConfig(config);
     }
 
@@ -176,6 +178,12 @@ public class UrlModule : ISharedRegionModule, IUrlModule
     /// URL with IncomingWaiting requests already waiting for the script answers 503, as Second Life does. Null when off.
     /// </summary>
     public SecondLifeHttpLimitSettings SecondLifeLimits { get; set; }
+
+    /// <summary>
+    /// [LL-Functions] SecondLifeQueryString: when on, llGetHTTPHeader's x-query-string is the query string as it was sent,
+    /// as in Second Life. Off, it is put together from the decoded values, which existing content may rely on.
+    /// </summary>
+    public bool SecondLifeQueryString { get; set; }
 
     public void PostInitialise()
     {
@@ -559,6 +567,37 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         }
     }
 
+    /// <summary>
+    /// SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader). Decoding it would
+    /// turn an escaped & or = into one that separates values.
+    /// </summary>
+    private static string QueryStringAsSent(OSHttpRequest request)
+    {
+        string sent = request.Url.OriginalString;
+        int queryStart = sent.IndexOf('?');
+        return queryStart < 0 ? string.Empty : sent[(queryStart + 1)..];
+    }
+
+    private static string DecodedQueryString(OSHttpRequest request)
+    {
+        NameValueCollection query = request.QueryString;
+        if (query.Count == 0)
+            return string.Empty;
+
+        StringBuilder sb = new();
+        for (int i = 0; i < query.Count; ++i)
+        {
+            string key = query.GetKey(i);
+            if (string.IsNullOrEmpty(key))
+                sb.AppendFormat("{0}&", query[i]);
+            else
+                sb.AppendFormat("{0}={1}&", key, query[i]);
+        }
+        if (sb.Length > 1)
+            sb.Remove(sb.Length - 1, 1);
+        return sb.ToString();
+    }
+
     protected Hashtable NoEvents(UUID requestID, UUID sessionID)
     {
         // The poll service calls this once, when the request's time is up, and sends what it returns. An empty table would
@@ -786,11 +825,8 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                     }
                 }
 
-                // SL: "The text past the first "?" in the url" (https://wiki.secondlife.com/wiki/LlGetHTTPHeader). It is
-                // given as it was sent: decoding it here would turn an escaped & or = into one that separates values.
-                string sent = request.Url.OriginalString;
-                int queryStart = sent.IndexOf('?');
-                requestData.headers["x-query-string"] = queryStart < 0 ? string.Empty : sent[(queryStart + 1)..];
+                requestData.headers["x-query-string"] = SecondLifeQueryString
+                    ? QueryStringAsSent(request) : DecodedQueryString(request);
 
                 //if this machine is behind DNAT/port forwarding, currently this is being
                 //set to address of port forwarding router
