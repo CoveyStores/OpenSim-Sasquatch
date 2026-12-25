@@ -33,6 +33,7 @@ using Xunit;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.CoreModules.Framework.UserManagement;
+using OpenSim.Region.CoreModules.ServiceConnectorsOut.Presence;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Shared.Api;
 using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
@@ -95,6 +96,26 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Thread.Sleep(apiGrp1.LlRequestAgentDataCacheTimeoutMs + 50);
             apiGrp1.llRequestAgentData(userId.ToString(), ScriptBaseClass.DATA_ONLINE);
             Assert.Equal(0, WaitForOnlineReply(scriptItem.ItemID));
+        }
+
+        // An avatar in another region is online. Its "Only friends and groups know I'm online" is not consulted, and SL
+        // ignores it too (main grid, 25 December 2026).
+        [Fact]
+        public void LlRequestAgentDataOnline_AnAvatarInAnotherRegion_IsOnline()
+        {
+            UUID userId = UUID.Random();
+            UserAccountHelpers.CreateUserWithInventory(m_scene, userId);
+            UUID session = UUID.Random();
+            ((LocalPresenceServicesConnector)m_scene.PresenceService).m_PresenceService.LoginAgent(userId.ToString(), session, UUID.Random());
+            m_scene.PresenceService.ReportAgent(session, UUID.Random());
+            SceneObjectPart part = SceneHelpers.AddSceneObject(m_scene).RootPart;
+            TaskInventoryItem scriptItem = TaskInventoryHelpers.AddScript(m_scene.AssetService, part);
+            LSL_Api api = new();
+            api.Initialize(m_engine, part, scriptItem);
+
+            api.llRequestAgentData(userId.ToString(), ScriptBaseClass.DATA_ONLINE);
+
+            Assert.Equal(1, WaitForOnlineReply(scriptItem.ItemID));
         }
 
         // SL: "TRUE ... if the object has no group and the argument is NULL_KEY" (https://wiki.secondlife.com/wiki/LlSameGroup).

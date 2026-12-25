@@ -846,6 +846,10 @@
     ;# {SecondLifeHttpIn} {} {Give x-query-string as sent, and 504 for a request a script never answers?} {true false} false
     ; SecondLifeHttpIn = false
 
+    ;# {SecondLifeOnlineStatus} {} {Tell scripts on Phlox an avatar is online even if it hides that from strangers?} {true false} false
+    ;; On, llRequestAgentData's DATA_ONLINE ignores "Only friends and groups know I'm online", as Second Life does.
+    ; SecondLifeOnlineStatus = false
+
 
 [ScriptsHttpRequestModule]
     ;# {SecondLifeLimits} {} {Use Second Life's HTTP limits for scripts?} {true false} false

@@ -179,6 +179,11 @@ namespace Phlox.ScriptEngine
         /// Life and YEngine do. Off by default, because content may compare them with "First Last".</summary>
         public bool SecondLifeUsernames { get; private set; }
 
+        /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE says an avatar in another region is online whether or
+        /// not it has ticked "Only friends and groups know I'm online", as Second Life and YEngine do. Off by default,
+        /// because it tells scripts what the avatar asked to keep from strangers.</summary>
+        public bool SecondLifeOnlineStatus { get; private set; }
+
         /// <summary>
         /// Halcyon's reset throttle (LSLSystemAPI.ThrottleScriptResets): more than 5 resets of one script in one
         /// second puts it to sleep for 5 s, with a warning once an hour. [InWorldz.Phlox] ResetThrottle, default true: one of
@@ -307,6 +312,7 @@ namespace Phlox.ScriptEngine
             AutomaticLinkPermission = config.Configs["YEngine"]?.GetBoolean("AutomaticLinkPermission", false) ?? false;
             SecondLifeHash = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeHash", false) ?? false;
             SecondLifeUsernames = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeUsernames", false) ?? false;
+            SecondLifeOnlineStatus = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeOnlineStatus", false) ?? false;
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);

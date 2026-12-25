@@ -38,6 +38,8 @@ namespace Phlox.ScriptEngine
         bool SecondLifeHash => false;
         /// <summary>[LL-Functions] SecondLifeUsernames: llGetUsername and llRequestUsername give "first.last".</summary>
         bool SecondLifeUsernames => false;
+        /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE ignores "Only friends and groups know I'm online".</summary>
+        bool SecondLifeOnlineStatus => false;
         float MinTimerInterval { get; }
 
         // Halcyon's anti-abuse slowdowns, each on or off.
