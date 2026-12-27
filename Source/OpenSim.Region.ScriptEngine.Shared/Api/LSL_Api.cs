@@ -10322,6 +10322,12 @@ public void llDetachFromAvatar()
         if (group.IsAttachment)
             return;
 
+        if (m_results.SecondLife && frames.Data.Length > 0 && ScriptPrimRules.KeyframeProblem(frames.Data, options.Data) is { } problem)
+        {
+            ReportError(problem);
+            return;
+        }
+
         try
         {
             SetKeyframedMotion(group, frames, options);
@@ -10331,7 +10337,7 @@ public void llDetachFromAvatar()
             // A wrong list is an error the script hears of and goes on after, not its end
             group.RootPart.KeyframeMotion?.Delete();
             group.RootPart.KeyframeMotion = null;
-            Refuse("llSetKeyframedMotion", "a value is missing or of the wrong type", "Expected delta time in keyframe list.");
+            Refuse("llSetKeyframedMotion", "a value is missing or of the wrong type", SecondLifeErrors.KeyframeTimeMissing);
         }
     }
 
@@ -11675,6 +11681,12 @@ public void llDetachFromAvatar()
                         {
                             Error(originFunc, string.Format("Error running rule #{0} -> PRIM_PHYSICS_SHAPE_TYPE: arg #{1} - parameter 2 must be integer", rulesParsed, idx - idxStart - 1));
                             return new LSL_List();
+                        }
+
+                        if (m_results.SecondLife && shape_type == ScriptBaseClass.PRIM_PHYSICS_SHAPE_NONE && part.IsRoot)
+                        {
+                            ReportError(SecondLifeErrors.RootShapeNone);
+                            break;
                         }
 
                         ExtraPhysicsData physdata = new()

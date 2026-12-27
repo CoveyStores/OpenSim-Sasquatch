@@ -2654,7 +2654,8 @@ namespace Phlox.ScriptEngine
         {
             if (m_host?.ParentGroup != null && !m_host.ParentGroup.IsDeleted && !VehicleTypeValid(type))
             {
-                LSLError("llSetVehicleType(" + type.ToString() + ") is not valid.");
+                // Second Life says nothing of it
+                if (!Results.SecondLife) LSLError("llSetVehicleType(" + type.ToString() + ") is not valid.");
                 return;
             }
             try
@@ -2796,6 +2797,13 @@ namespace Phlox.ScriptEngine
                     return;
                 }
 
+
+                if (Results.SecondLife && keyframes.Length > 0
+                    && ScriptPrimRules.KeyframeProblem(keyframes.Data, options.Data) is { } problem)
+                {
+                    ShoutError(problem);
+                    return;
+                }
 
                 int dataType = KFM_ROTATION | KFM_TRANSLATION; // Both = default
                 int mode = KFM_FORWARD;
@@ -7864,13 +7872,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// would otherwise put its default in. The scene's setter rebuilds or drops the prim's physics actor, and
         /// the properties reply carries the new type to viewers.
         /// </summary>
-        private static void PrimSetPhysicsShapeType(SceneObjectPart part, int type)
+        private void PrimSetPhysicsShapeType(SceneObjectPart part, int type)
         {
             if (type != PRIM_PHYSICS_SHAPE_PRIM && type != PRIM_PHYSICS_SHAPE_NONE && type != PRIM_PHYSICS_SHAPE_CONVEX)
                 return;
             SceneObjectGroup group = part.ParentGroup;
             if (group == null || group.IsDeleted) return;
-            if (type == PRIM_PHYSICS_SHAPE_NONE && part == group.RootPart) return;
+            if (type == PRIM_PHYSICS_SHAPE_NONE && part == group.RootPart)
+            {
+                if (Results.SecondLife) ShoutError(SecondLifeErrors.RootShapeNone);
+                return;
+            }
             if (part.PhysicsShapeType == (byte)type) return;
             part.PhysicsShapeType = (byte)type;
             group.HasGroupChanged = true;

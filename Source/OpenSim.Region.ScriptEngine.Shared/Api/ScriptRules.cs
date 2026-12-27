@@ -91,8 +91,40 @@ public static class ScriptPrimRules
             if (index + 1 + i >= rules.Length) return $"{start}({values[i].Name}) is missing.";
             string given = TypeOf(rules[index + 1 + i]), wanted = values[i].Type;
             if (given != wanted && !(wanted == Float && given == Integer))
-                return $"{start}{wanted} expected but {given} given.";
+                return $"{start}{(values[i].Name == "face" ? "(face number) " : "")}{wanted} expected but {given} given.";
         }
+        return null;
+    }
+
+    /// <summary>What Second Life finds wrong with the lists of llSetKeyframedMotion, or null.</summary>
+    public static string KeyframeProblem(object[] frames, object[] options)
+    {
+        int data = C.KFM_TRANSLATION | C.KFM_ROTATION;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            if (TypeOf(options[i]) == Integer && Convert.ToInt32(options[i].ToString()) == C.KFM_DATA && TypeOf(options[i + 1]) == Integer)
+                data = Convert.ToInt32(options[i + 1].ToString()) & (C.KFM_TRANSLATION | C.KFM_ROTATION);
+        }
+
+        if (data == 0) return SecondLifeErrors.KeyframeData;
+
+        int size = data == (C.KFM_TRANSLATION | C.KFM_ROTATION) ? 3 : 2;
+        for (int time = size - 1; time < frames.Length + size - 1; time += size)
+        {
+            if (time >= frames.Length || TypeOf(frames[time]) is not (Float or Integer))
+                return SecondLifeErrors.KeyframeTimeMissing;
+            double seconds = frames[time] switch
+            {
+                int whole => whole,
+                LSL_Types.LSLInteger whole => whole.value,
+                float number => number,
+                double number => number,
+                LSL_Types.LSLFloat number => number.value,
+                _ => 0.0,
+            };
+            if (seconds < 0.1) return SecondLifeErrors.KeyframeTimeShort;
+        }
+
         return null;
     }
 
