@@ -275,4 +275,119 @@ public class HttpRequestCompletionTests : OpenSimTestCase
 
         Assert.Equal((expected, expected), (module.AcceptAndUserAgent, module.FailedBodyIsError));
     }
+
+    // [LL-Functions] SecondLifeHttpOut: what Second Life's main grid did on 27 December 2026.
+    [Theory]
+    [InlineData(false, 499, "HTTP redirect code but no location header")]
+    [InlineData(true, 301, "body")]
+    public void SecondLifeHttpOut_ARedirectToNowhere_IsTheAnswer(bool secondLife, int status, string body)
+    {
+        m_module.SecondLifeHttpOut = secondLife;
+        m_server.Responder = _ => new RecordingHttpServer.Reply { Status = 301, Body = "body"u8.ToArray() };
+
+        IHttpServiceRequest done = Completed(Start());
+
+        Assert.Equal((status, body), (done.Status, done.ResponseBody));
+    }
+
+    [Theory]
+    [InlineData("GET", 200)]
+    [InlineData("POST", 302)]
+    public void SecondLifeHttpOut_OnlyAGetFollowsARedirect(string method, int status)
+    {
+        m_module.SecondLifeHttpOut = true;
+        m_server.Responder = received => received.Target == "/there"
+            ? RecordingHttpServer.Reply.Text("there")
+            : RecordingHttpServer.Reply.Redirect(302, m_server.BaseUri + "there");
+
+        Assert.Equal(status, Completed(Start(Option(HttpRequestConstants.HTTP_METHOD), method)).Status);
+    }
+
+    [Theory]
+    [InlineData(false, 200, -1)]
+    [InlineData(true, 415, 100)]
+    public void SecondLifeHttpOut_AnImage_IsNotGivenToTheScript(bool secondLife, int status, int truncatedAt)
+    {
+        m_module.SecondLifeHttpOut = secondLife;
+        m_server.Responder = _ => new RecordingHttpServer.Reply { Body = new byte[secondLife ? 200 : 50], ContentType = "image/x-icon" };
+
+        IHttpServiceRequest done = Completed(Start(Option(HttpRequestConstants.HTTP_BODY_MAXLENGTH), "100"));
+
+        Assert.Equal((status, truncatedAt), (done.Status, done.BodyTruncatedAt));
+        if (secondLife)
+            Assert.Equal("Unsupported or unknown Content-Type.", done.ResponseBody);
+    }
+
+    [Theory]
+    [InlineData(false, 64)]
+    [InlineData(true, 10)]
+    public void SecondLifeHttpOut_AShortBodyLimit_IsKept(bool secondLife, int expected)
+    {
+        m_module.SecondLifeHttpOut = secondLife;
+        m_server.Responder = _ => new RecordingHttpServer.Reply { Body = Enumerable.Repeat((byte)'x', 100).ToArray() };
+
+        IHttpServiceRequest done = Completed(Start(Option(HttpRequestConstants.HTTP_BODY_MAXLENGTH), "10"));
+
+        Assert.Equal((expected, expected), (done.ResponseBody.Length, done.BodyTruncatedAt));
+    }
+
+    [Theory]
+    [InlineData(false, "GET", "body")]
+    [InlineData(true, "GET", "")]
+    [InlineData(true, "POST", "body")]
+    public void SecondLifeHttpOut_AGetHasNoBody(bool secondLife, string method, string sent)
+    {
+        m_module.SecondLifeHttpOut = secondLife;
+
+        Completed(m_module.StartHttpRequest(1, UUID.Random(), m_server.BaseUri + "x",
+            [Option(HttpRequestConstants.HTTP_METHOD), method], [], "body"));
+
+        Assert.True(m_server.Requests.TryPeek(out RecordingHttpServer.Received? received));
+        Assert.Equal(sent, System.Text.Encoding.UTF8.GetString(received!.Body));
+    }
+
+    [Theory]
+    [InlineData("http://covey-test.invalid/", 502, 391)]
+    [InlineData("https://covey-test.invalid/", 499, 0)]
+    public void SecondLifeHttpOut_AnUnknownHost_IsAnsweredAsSecondLifesProxyDoes(string url, int status, int length)
+    {
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("Network");
+        s_filter.SetValue(null, new OutboundUrlFilter("Script HTTP request module", config, (_, _) =>
+            ValueTask.FromException<System.Net.IPAddress[]>(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound))));
+        m_module.SecondLifeHttpOut = true;
+
+        IHttpServiceRequest done = Completed(m_module.StartHttpRequest(1, UUID.Random(), url, [], [], ""));
+
+        Assert.Equal((status, length), (done.Status, done.ResponseBody.Length));
+        Assert.DoesNotContain('\r', done.ResponseBody);
+    }
+
+    [Fact]
+    public void AnswerRefusedRequest_CompletesWithWhatItIsGiven()
+    {
+        UUID id = m_module.AnswerRefusedRequest(1, UUID.Random(), 471, "why");
+
+        IHttpServiceRequest done = Completed(id);
+
+        Assert.Equal((471, "why"), (done.Status, done.ResponseBody));
+        Assert.Empty(m_server.Requests);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("true", true)]
+    public void SecondLifeHttpOut_IsReadFromLlFunctions(string? setting, bool expected)
+    {
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("Startup");
+        config.AddConfig("Network");
+        if (setting is not null)
+            config.AddConfig("LL-Functions").Set("SecondLifeHttpOut", setting);
+        HttpRequestModule module = new();
+
+        module.Initialise(config);
+
+        Assert.Equal(expected, module.SecondLifeHttpOut);
+    }
 }

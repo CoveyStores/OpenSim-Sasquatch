@@ -325,7 +325,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             //    "[URL MODULE]: Set up incoming request url {0} for {1} in {2} {3}",
             //     uri, itemID, host.Name, host.LocalId);
 
-            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", url + "/"});
+            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", SecondLifeHttpIn ? url : url + "/"});
         }
 
         return urlcode;
@@ -392,7 +392,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             //    "[URL MODULE]: Set up incoming secure request url {0} for {1} in {2} {3}",
             //     uri, itemID, host.Name, host.LocalId);
             // keep ending / because legacy
-            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", url + "/"});
+            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", SecondLifeHttpIn ? url : url + "/"});
         }
 
         return urlcode;
@@ -480,8 +480,19 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         }
     }
 
+    /// <summary>
+    /// With SecondLifeHttpIn a script sees the headers Second Life showed it, and only by their own spelling. It gave
+    /// "" for the request's others, such as content-type, accept, host and the sender's own.
+    /// </summary>
+    private bool IsShownToScripts(string header) => !SecondLifeHttpIn ||
+        header is "user-agent" or "x-remote-ip" or "x-path-info" or "x-query-string" or "x-script-url" ||
+        header.StartsWith("x-secondlife-", StringComparison.Ordinal);
+
     public string GetHttpHeader(UUID requestId, string header)
     {
+        if (!IsShownToScripts(header))
+            return string.Empty;
+
         lock (m_RequestMap)
         {
             if (m_RequestMap.TryGetValue(requestId, out UrlData urlData) && urlData != null)
@@ -821,6 +832,13 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                         //m_log.LogWarning("[HttpRequestHandler]: http-in request failed; no such url: "+urlkey.ToString());
                         request.InputStream.Dispose();
                         return errorResponse(request, (int)HttpStatusCode.NotFound);
+                }
+
+                if (SecondLifeHttpIn && request.HttpMethod == "HEAD")
+                {
+                    // Second Life's simulator refuses it, and the script does not hear of it.
+                    request.InputStream.Dispose();
+                    return errorResponse(request, (int)HttpStatusCode.BadRequest);
                 }
 
                 //for llGetHttpHeader support we need to store original URI here

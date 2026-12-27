@@ -28,6 +28,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using Nini.Config;
 using OpenMetaverse;
@@ -109,9 +110,19 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     /// </summary>
     public bool FailedBodyIsError { get; set; } = true;
 
+    /// <summary>
+    /// [LL-Functions] SecondLifeHttpOut, off by default: requests are refused, sent and answered as Second Life was seen to do
+    /// it (27 December 2026).
+    /// </summary>
+    public bool SecondLifeHttpOut { get; set; }
+
+    // The clients are shared by the simulator's regions, and so is this.
+    private static bool s_checkCertificateIssuer;
+
     public void Initialise(IConfigSource config)
     {
         IConfig llFunctions = config.Configs["LL-Functions"];
+        SecondLifeHttpOut = llFunctions?.GetBoolean("SecondLifeHttpOut", false) ?? false;
         AcceptAndUserAgent = llFunctions?.GetBoolean("HttpAcceptAndUserAgent", true) ?? true;
         FailedBodyIsError = llFunctions?.GetBoolean("HttpFailedBodyIsError", true) ?? true;
 
@@ -148,7 +159,8 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
 
                 int maxThreads = 8;
                 IConfig httpConfig = config.Configs["ScriptsHttpRequestModule"];
-                int httpTimeout = 30000;
+                int httpTimeout = SecondLifeHttpOut ? 60000 : 30000;
+                s_checkCertificateIssuer = SecondLifeHttpOut;
                 if (httpConfig is not null)
                 {
                     maxThreads = httpConfig.GetInt("MaxPoolThreads", maxThreads);
@@ -221,7 +233,8 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                     shh.SslOptions.CertificateRevocationCheckMode = X509RevocationMode.NoCheck;
                     shh.SslOptions.RemoteCertificateValidationCallback = (message, cert, chain, errors) =>
                     {
-                        errors &= ~SslPolicyErrors.RemoteCertificateChainErrors;
+                        if (!s_checkCertificateIssuer)
+                            errors &= ~SslPolicyErrors.RemoteCertificateChainErrors;
                         return errors == SslPolicyErrors.None;
                     };
                     if (proxy is null)
@@ -440,8 +453,8 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                         {
                             if(len > m_HttpBodyMaxLenMAX)
                                 len = m_HttpBodyMaxLenMAX;
-                            else if(len < 64) //???
-                                len = 64;
+                            else if (len < 64) //???
+                                len = SecondLifeHttpOut ? Math.Max(len, 1) : 64;
                             htc.HttpBodyMaxLen = len;
                         }
                         break;
@@ -517,6 +530,17 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
             m_pendingRequests.Add(reqID, htc);
 
         htc.Process();
+        return reqID;
+    }
+
+    public UUID AnswerRefusedRequest(uint localID, UUID itemID, int status, string body)
+    {
+        UUID reqID = UUID.Random();
+        // Not counted among the script's error answers: nothing was sent.
+        m_CompletedRequests.Enqueue(new HttpRequestClass
+        {
+            RequestModule = this, LocalID = localID, ItemID = itemID, ReqID = reqID, Status = status, ResponseBody = body
+        });
         return reqID;
     }
 
@@ -694,10 +718,65 @@ public class HttpRequestClass : IHttpServiceRequest
     }
 
     private bool IsRedirect =>
-        Status == (int)HttpStatusCode.MovedPermanently ||
+        !m_redirectIsAnswer &&
+        (Status == (int)HttpStatusCode.MovedPermanently ||
         Status == (int)HttpStatusCode.Found ||
         Status == (int)HttpStatusCode.SeeOther ||
-        Status == (int)HttpStatusCode.TemporaryRedirect;
+        Status == (int)HttpStatusCode.TemporaryRedirect);
+
+    // Second Life gives a redirect that names no place to go to the script, and any that answers something other than a GET
+    // (https://wiki.secondlife.com/wiki/LlHTTPRequest).
+    private bool m_redirectIsAnswer;
+
+    /// <summary>What Second Life's proxy answers for an http address whose host has no DNS entry.</summary>
+    private const string UnknownHostPage = """
+        <HTML>
+        <HEAD>
+        <TITLE>Unknown Host</TITLE>
+        </HEAD>
+
+        <BODY BGCOLOR="white" FGCOLOR="black">
+        <H1>Unknown Host</H1>
+        <HR>
+
+        <FONT FACE="Helvetica,Arial"><B>
+        Description: Unable to locate the server requested ---
+        the server does not have a DNS entry.  Perhaps there is a misspelling
+        in the server name, or the server no longer exists.  Double-check the
+        name and try again.
+        </B></FONT>
+        <HR>
+        </BODY>
+
+        """;
+
+    private static bool IsUnknownHost(Exception e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain })
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>No server answered.</summary>
+    private void NothingAnswered(HttpRequestException e)
+    {
+        Status = e.StatusCode is null ? 499 : (int)e.StatusCode;
+        ResponseBody = OutboundUrlFilterRefusedException.Unwrap(e).Message;
+        if (!RequestModule.SecondLifeHttpOut || OutboundUrlFilterRefusedException.Unwrap(e) is OutboundUrlFilterRefusedException)
+            return;
+
+        bool http = Url.StartsWith("http:", StringComparison.OrdinalIgnoreCase);
+        if (http && IsUnknownHost(e))
+        {
+            Status = (int)HttpStatusCode.BadGateway;
+            ResponseBody = UnknownHostPage;
+        }
+        else if (!http)
+            ResponseBody = string.Empty;
+    }
 
     /// <summary>
     /// Is the response's Content-Type one the script named with HTTP_ACCEPT? "type/*" names every subtype. Parameters
@@ -705,12 +784,18 @@ public class HttpRequestClass : IHttpServiceRequest
     /// </summary>
     private bool IsAcceptedType(HttpResponseMessage response)
     {
-        if (HttpAccept.Count == 0)
+        bool secondLife = RequestModule.SecondLifeHttpOut;
+        if (HttpAccept.Count == 0 && !secondLife)
             return true;
 
         string type = response.Content?.Headers.ContentType?.MediaType;
         if (type is null)
             return true;    // no Content-Type: SL treats the body as text
+
+        if (secondLife && !SecondLifeHttpRequest.IsScriptType(type))
+            return false;
+        if (HttpAccept.Count == 0)
+            return true;
 
         foreach (string accept in HttpAccept)
         {
@@ -735,7 +820,8 @@ public class HttpRequestClass : IHttpServiceRequest
             request = new (new HttpMethod(HttpMethod), Url);
 
             int datalen;
-            if (!string.IsNullOrEmpty(OutboundBody))
+            bool isGet = HttpMethod == "GET";
+            if (!string.IsNullOrEmpty(OutboundBody) && !(isGet && RequestModule.SecondLifeHttpOut))
             {
                 byte[] data = Util.UTF8.GetBytes(OutboundBody);
                 datalen = data.Length;
@@ -785,11 +871,14 @@ public class HttpRequestClass : IHttpServiceRequest
             if (Removed)
                 return;
 
+            m_redirectIsAnswer = RequestModule.SecondLifeHttpOut && (!isGet || responseMessage.Headers.Location is null);
             Status = (int)responseMessage.StatusCode;
             if (!IsRedirect && !IsAcceptedType(responseMessage))
             {
                 Status = (int)HttpStatusCode.UnsupportedMediaType;
                 ResponseBody = "Unsupported or unknown Content-Type.";
+                if (RequestModule.SecondLifeHttpOut && responseMessage.Content?.Headers.ContentLength > HttpBodyMaxLen)
+                    BodyTruncatedAt = HttpBodyMaxLen;
             }
             else if (responseMessage.Content is not null)
             {
@@ -831,8 +920,7 @@ public class HttpRequestClass : IHttpServiceRequest
         }
         catch (HttpRequestException e)
         {              
-            Status = e.StatusCode is null ? 499 : (int)e.StatusCode;
-            ResponseBody = OutboundUrlFilterRefusedException.Unwrap(e).Message;
+            NothingAnswered(e);
         }
         //catch (Exception e)
         catch

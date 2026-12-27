@@ -843,8 +843,12 @@
     ;# {SecondLifeUsernames} {} {Give "first.last" from llGetUsername and llRequestUsername on Phlox?} {true false} false
     ; SecondLifeUsernames = false
 
-    ;# {SecondLifeHttpIn} {} {Give x-query-string as sent, and 504 for a request a script never answers?} {true false} false
+    ;# {SecondLifeHttpIn} {} {Treat requests to a script's URL as Second Life does?} {true false} false
+    ;; x-query-string as sent, 504 for a request a script never answers, no slash at the URL's end, fewer headers shown.
     ; SecondLifeHttpIn = false
+
+    ;# {SecondLifeHttpOut} {} {Refuse, send and answer llHTTPRequest as Second Life does?} {true false} false
+    ; SecondLifeHttpOut = false
 
     ;# {SecondLifeResults} {} {Give Second Life's results and limits from many smaller script functions?} {true false} false
     ;; Casts, vector and rotation text, permission masks, missing items, memory limit, name lengths, link numbers and more.

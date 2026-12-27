@@ -505,6 +505,55 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.Equal(expected, await QueryStringTheScriptSees(sent));
         }
 
+        [Theory]
+        [InlineData(false, true, "text/plain", "me", "/path")]
+        [InlineData(true, false, "", "", "")]
+        public async Task SecondLifeHttpIn_TheScriptSeesOnlySecondLifesHeaders(
+            bool setting, bool slash, string contentType, string own, string otherSpelling)
+        {
+            m_urlModule.SecondLifeHttpIn = setting;
+            string url = null, got = null;
+            m_engine.PostEventHook += (_, evp) =>
+            {
+                if (evp.Params[1].ToString() == "URL_REQUEST_GRANTED")
+                {
+                    url = evp.Params[2].ToString();
+                    return;
+                }
+                string id = evp.Params[0].ToString();
+                got = string.Join("|", new[] { "content-type", "x-own", "X-Path-Info", "x-path-info", "x-remote-ip" }
+                    .Select(name => (string)m_lslApi.llGetHTTPHeader(id, name)));
+                m_lslApi.llHTTPResponse(id, 200, "ok");
+            };
+            m_lslApi.llRequestURL();
+            using HttpClient client = new();
+            using StringContent content = new("body", new System.Net.Http.Headers.MediaTypeHeaderValue("text/plain"));
+            content.Headers.Add("X-Own", "me");
+
+            await client.PostAsync(url.TrimEnd('/') + "/path", content, TestContext.Current.CancellationToken);
+
+            Assert.Equal(slash, url.EndsWith('/'));
+            Assert.Equal($"{contentType}|{own}|{otherSpelling}|/path|127.0.0.1", got);
+        }
+
+        [Theory]
+        [InlineData(false, 200, 1)]
+        [InlineData(true, 400, 0)]
+        public async Task SecondLifeHttpIn_AHeadRequest_IsRefused(bool setting, int status, int heard)
+        {
+            m_urlModule.SecondLifeHttpIn = setting;
+            string url = RequestUrl();
+            int events = 0;
+            m_engine.PostEventHook += (_, evp) =>
+            {
+                events++;
+                m_lslApi.llHTTPResponse(evp.Params[0].ToString(), 200, "");
+            };
+
+            Assert.Equal((status, ""), await SendAsync(HttpMethod.Head, url));
+            Assert.Equal(heard, events);
+        }
+
         private async Task<string> QueryStringTheScriptSees(string sent)
         {
             string url = RequestUrl();

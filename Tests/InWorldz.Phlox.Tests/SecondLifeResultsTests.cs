@@ -98,6 +98,7 @@ public class SecondLifeResultsTests
         ("(string)llLinksetDataCountFound(\"(\")", "0"),
         ("llList2CSV(llLinksetDataDeleteFound(\"*\", \"\"))", "0, 0"),
         ("(string)(_handle2 > _handle1)", "1"),
+        ("(string)_unset", ""),
     ];
 
     private const string Setup = @"
@@ -105,6 +106,7 @@ integer _minusOne = -1;
 float _one = 1.0;
 integer _handle1;
 integer _handle2;
+key _unset;
 
 default
 {

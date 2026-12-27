@@ -2637,11 +2637,14 @@ namespace InWorldz.Phlox.VM
 
         private const string ZERO_GUID = "00000000-0000-0000-0000-000000000000";
 
+        /// <summary>A key variable nobody has set: "" in Second Life and YEngine, NULL_KEY in Halcyon.</summary>
+        private string InitialKey => SecondLifeResults ? string.Empty : ZERO_GUID;
+
         private void Op_Kinit_g()
         {
             int gidx = this.GetIntOperand();
 
-            string newVal = ZERO_GUID;
+            string newVal = InitialKey;
             _state.MemInfo.ReplaceStored(_state.Globals[gidx], newVal);
 
             _state.Globals[gidx] = newVal;
@@ -2651,7 +2654,7 @@ namespace InWorldz.Phlox.VM
         {
             int lidx = this.GetIntOperand();
 
-            string newVal = ZERO_GUID;
+            string newVal = InitialKey;
             _state.MemInfo.ReplaceStored(_state.TopFrame.Locals[lidx], newVal);
 
             _state.TopFrame.Locals[lidx] = newVal;
