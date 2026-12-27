@@ -855,6 +855,11 @@ public class SceneObjectPart : EntityBase, IDisposable
     }
 
 
+    /// <summary>
+    /// llSetPrimitiveParams' PRIM_HEALTH. Only scripts use it, and only until the region restarts: it is not saved.
+    /// </summary>
+    public float Health { get; set; }
+
     public float Damage
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

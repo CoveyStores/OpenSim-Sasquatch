@@ -35,6 +35,7 @@ using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
 using OpenSim.Region.Framework.Scenes;
 
 using Microsoft.Extensions.Logging;
+using LSL_Integer = OpenSim.Region.ScriptEngine.Shared.LSL_Types.LSLInteger;
 
 namespace OpenSim.Region.ScriptEngine.Yengine;
 
@@ -133,6 +134,17 @@ public partial class XMRInstance
             }
             else
             {
+                // Second Life adds a change to the changed event that waits last, when others wait before it.
+                if (evc == ScriptEventCode.changed && TypeCast.Results.SecondLife && m_EventQueue.Count > 1
+                    && m_EventQueue.Last.Value is { EventName: "changed" } waiting && waiting.Params[0].GetType() == evt.Params[0].GetType())
+                {
+                    object both = evt.Params[0] is LSL_Integer more
+                        ? new LSL_Integer(((LSL_Integer)waiting.Params[0]).value | more.value)
+                        : (int)waiting.Params[0] | (int)evt.Params[0];
+                    m_EventQueue.Last.Value = new EventParams("changed", new object[] { both }, waiting.DetectParams);
+                    return true;
+                }
+
                 if (m_EventCounts[(int)evc] >= MAXEVENTQUEUE)
                     return false;
 

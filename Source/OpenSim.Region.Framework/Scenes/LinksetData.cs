@@ -202,10 +202,12 @@ public class LinksetData : ICloneable
     /// <param name="start">starting offset into the list of keys</param>
     /// <param name="count">how many to return, < 1 means all keys</param>
     /// <returns></returns>
-    public string[] FindLinksetDataKeys(string pattern, int start, int count)
+    /// <param name="ordinal">Sort by character code, as Second Life does ("K" before "_" and "a")</param>
+    public string[] FindLinksetDataKeys(string pattern, int start, int count, bool ordinal = false)
     {
-        List<string> all_keys = new List<string>(GetLinksetDataSubList(0, 0));
-        Regex rx = new Regex(pattern, RegexOptions.CultureInvariant);
+        List<string> all_keys = new List<string>(GetLinksetDataSubList(0, 0, ordinal));
+        if (!TryGetPattern(pattern, out Regex rx))
+            return Array.Empty<string>();
 
         if (count < 1)
             count = all_keys.Count;
@@ -221,12 +223,38 @@ public class LinksetData : ICloneable
     }
 
     /// <summary>
+    /// A pattern that is not a valid expression matches nothing, as in Second Life: it is the script's text, and must
+    /// not stop the script.
+    /// </summary>
+    private static bool TryGetPattern(string pattern, out Regex regex)
+    {
+        try
+        {
+            regex = new Regex(pattern, RegexOptions.CultureInvariant);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            regex = null;
+            return false;
+        }
+    }
+
+    /// <summary>Is the key there, and written with a password?</summary>
+    public bool IsLinksetDataKeyProtected(string key)
+    {
+        lock (linksetDataLock)
+            return Data.TryGetValue(key, out LinksetDataEntry entry) && entry.IsProtected();
+    }
+
+    /// <summary>
     /// GetLinksetDataSubList - Return a subset of key values from start for count
     /// </summary>
     /// <param name="start">Offset in the list for the first key</param>
     /// <param name="count">How many keys to return, < 1 means all keys</param>
     /// <returns></returns>
-    public string[] GetLinksetDataSubList(int start, int count)
+    /// <param name="ordinal">Sort by character code, as Second Life does ("K" before "_" and "a")</param>
+    public string[] GetLinksetDataSubList(int start, int count, bool ordinal = false)
     {
         lock (linksetDataLock)
         {
@@ -236,9 +264,8 @@ public class LinksetData : ICloneable
             if (count < 1)
                 count = Data.Count;
 
-            List<string> ret = Data.Keys.Skip(start).Take(count).ToList();
-
-            return ret.ToArray();
+            IEnumerable<string> keys = ordinal ? Data.Keys.Order(StringComparer.Ordinal) : Data.Keys;
+            return keys.Skip(start).Take(count).ToArray();
         }
     }
 
@@ -254,7 +281,8 @@ public class LinksetData : ICloneable
             if (Data.Count <= 0)
                 return 0;
 
-            Regex reg = new Regex(pattern, RegexOptions.CultureInvariant);
+            if (!TryGetPattern(pattern, out Regex reg))
+                return 0;
 
             int count = 0;
             foreach (var kvp in Data)
@@ -277,7 +305,9 @@ public class LinksetData : ICloneable
             if (Data.Count <= 0)
                 return new string[0];
 
-            Regex reg = new Regex(pattern, RegexOptions.CultureInvariant);
+            if (!TryGetPattern(pattern, out Regex reg))
+                return new string[0];
+
             List<string> matches = new List<string>();
 
             // Take a copy so we can delete as we iterate

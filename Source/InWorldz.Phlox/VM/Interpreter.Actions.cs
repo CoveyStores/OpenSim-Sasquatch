@@ -13,6 +13,7 @@ using OpenMetaverse;
 using InWorldz.Phlox.Types;
 using System.Text.RegularExpressions;
 using System.Globalization;
+using SecondLifeCasts = OpenSim.Framework.SecondLifeCasts;
 
 namespace InWorldz.Phlox.VM
 {
@@ -431,7 +432,7 @@ namespace InWorldz.Phlox.VM
             int b = ConvToInt(_state.Operands.Pop());
             int a = ConvToInt(_state.Operands.Pop());
 
-            SafeOperandsPush(a / b);
+            SafeOperandsPush(b == -1 ? unchecked(-a) : a / b);   // -2147483648 / -1 does not fit an int, and .NET throws
         }
 
         private void Op_Imod()
@@ -439,7 +440,7 @@ namespace InWorldz.Phlox.VM
             int b = ConvToInt(_state.Operands.Pop());
             int a = ConvToInt(_state.Operands.Pop());
 
-            SafeOperandsPush(a % b);
+            SafeOperandsPush(b == -1 ? 0 : a % b);
         }
 
         private void Op_Ibor()
@@ -1309,6 +1310,12 @@ namespace InWorldz.Phlox.VM
             _state.RunState = RuntimeState.Status.Waiting;
         }
 
+        /// <summary>[LL-Functions] SecondLifeResults: casts between text and numbers as Second Life makes them.</summary>
+        public bool SecondLifeResults { get; set; }
+
+        /// <summary>The scheduler's count at the last state change or reset (see PostedEvent.PostedAt).</summary>
+        public long QueueClearedAt { get; set; }
+
         private int _CastToInt(string s)
         {
             return Util.Encoding.CastToInt(s);
@@ -1317,7 +1324,7 @@ namespace InWorldz.Phlox.VM
         
         private float _CastToFloat(string s)
         {
-            return Util.Encoding.CastToFloat(s);
+            return SecondLifeResults ? SecondLifeCasts.ToFloat(s) : Util.Encoding.CastToFloat(s);
         }
 
         private void Op_Icast()
@@ -1382,11 +1389,15 @@ namespace InWorldz.Phlox.VM
             else if (primitive is Vector3)
             {
                 Vector3 vPrimitive = (Vector3)primitive;
+                if (SecondLifeResults)
+                    return SecondLifeCasts.ToText(vPrimitive.X, vPrimitive.Y, vPrimitive.Z);
                 return Util.Encoding.Vector3ToStringWith5FractionalDigits(vPrimitive);
             }
             else if (primitive is Quaternion)
             {
                 Quaternion rPrimitive = (Quaternion)primitive;
+                if (SecondLifeResults)
+                    return SecondLifeCasts.ToText(rPrimitive.X, rPrimitive.Y, rPrimitive.Z, rPrimitive.W);
                 return Util.Encoding.QuaternionToStringWith5FractionalDigits(rPrimitive);
             }
             else if (primitive is string)
@@ -1453,7 +1464,7 @@ namespace InWorldz.Phlox.VM
             if (a is string)
             {
                 Vector3 ret;
-                if (Util.Encoding.TryParseLslVector((string)a, out ret))   // Halcyon's parser
+                if (SecondLifeResults ? SecondLifeCasts.TryVector((string)a, out ret) : Util.Encoding.TryParseLslVector((string)a, out ret))   // Halcyon's parser
                 {
                     SafeOperandsPush(ret);
                 }
@@ -1481,7 +1492,7 @@ namespace InWorldz.Phlox.VM
             {
                 Quaternion ret;
 
-                if (Util.Encoding.TryParseLslRotation((string)a, out ret))   // Halcyon's parser
+                if (SecondLifeResults ? SecondLifeCasts.TryRotation((string)a, out ret) : Util.Encoding.TryParseLslRotation((string)a, out ret))   // Halcyon's parser
                 {
                     SafeOperandsPush(ret);
                 }

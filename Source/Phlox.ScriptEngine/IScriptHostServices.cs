@@ -42,6 +42,8 @@ namespace Phlox.ScriptEngine
         bool SecondLifeOnlineStatus => false;
         /// <summary>[LL-Functions] LaterObjectDetails: llGetObjectDetails knows the flags from OBJECT_OMEGA (29) on.</summary>
         bool LaterObjectDetails => true;
+        /// <summary>[LL-Functions] CorrectedResults and SecondLifeResults, for every function they change.</summary>
+        OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings Results => OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings.Default;
         float MinTimerInterval { get; }
 
         // Halcyon's anti-abuse slowdowns, each on or off.

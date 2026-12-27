@@ -1374,11 +1374,12 @@ namespace Phlox.ScriptEngine
         // result lies beyond what an integer can hold; NaN too. A plain (int) saturates on .NET 9+ x64.
         public int llFloor(float f) => InWorldz.Phlox.Util.LslConvert.FloatToInteger(Math.Floor(f));
         public int llCeil(float f) => InWorldz.Phlox.Util.LslConvert.FloatToInteger(Math.Ceiling(f));
-        public int llRound(float f) => InWorldz.Phlox.Util.LslConvert.FloatToInteger(Math.Round(f, MidpointRounding.AwayFromZero));
+        public int llRound(float f) => InWorldz.Phlox.Util.LslConvert.FloatToInteger(
+            Results.Corrected ? ScriptResults.Round(f) : Math.Round(f, MidpointRounding.AwayFromZero));
         public float llAcos(float f) => (float)Math.Acos(f);
         public float llAsin(float f) => (float)Math.Asin(f);
-        public float llLog10(float f) => (float)Math.Log10(f);
-        public float llLog(float f) => (float)Math.Log(f);
+        public float llLog10(float f) => Results.Corrected && !(f > 0f) ? 0f : (float)Math.Log10(f);
+        public float llLog(float f) => (float)(Results.Corrected ? ScriptResults.Log(f) : Math.Log(f));
 
         public float llVecMag(Vector3 v) => v.Length();
         public Vector3 llVecNorm(Vector3 v) => Vector3.Normalize(in v);
@@ -1465,6 +1466,13 @@ namespace Phlox.ScriptEngine
             if (magProduct == 0) return Quaternion.Identity;
             double angle = Math.Acos(Math.Max(-1.0, Math.Min(1.0, dotProduct / magProduct)));
             Vector3 axis = Vector3.Normalize(in crossProduct);
+            // Opposite directions have no cross product: turn half way round an axis at right angles to a, as YEngine does.
+            if (crossProduct == Vector3.Zero && dotProduct < 0 && Results.Corrected)
+            {
+                Vector3 across = Vector3.Cross(a, Vector3.UnitX);
+                if (across.Length() < 1e-4f * a.Length()) across = Vector3.UnitZ;
+                return Quaternion.CreateFromAxisAngle(Vector3.Normalize(in across), MathF.PI);
+            }
             if (float.IsNaN(axis.X)) return Quaternion.Identity;
             return Quaternion.CreateFromAxisAngle(axis, (float)angle);
         }
@@ -1515,6 +1523,7 @@ namespace Phlox.ScriptEngine
 
         public int llModPow(int a, int b, int c)
         {
+            if (Results.Corrected) return ScriptResults.ModPow(a, b, c);
             long la = a, result = 1;
             la %= c;
             while (b > 0)
@@ -1796,7 +1805,7 @@ namespace Phlox.ScriptEngine
         public void llSetObjectName(string name)
         {
             if (m_host == null) return;
-            m_host.Name = CapPrimName(name);
+            m_host.Name = PrimName(name);
             if (m_host.ParentGroup != null) m_host.ParentGroup.HasGroupChanged = true;
             m_host.SendPropertiesToAllClients();
         }
@@ -1805,7 +1814,7 @@ namespace Phlox.ScriptEngine
         public void llSetObjectDesc(string name)
         {
             if (m_host == null) return;
-            m_host.Description = CapPrimDesc(name);
+            m_host.Description = PrimDesc(name);
             if (m_host.ParentGroup != null) m_host.ParentGroup.HasGroupChanged = true;
             m_host.SendPropertiesToAllClients();
         }
@@ -1816,6 +1825,10 @@ namespace Phlox.ScriptEngine
         /// at 63 characters and says a longer prim name is cut short. Halcyon cut it the same way (LimitLength(name,
         /// MAX_OBJ_NAME)).
         /// </summary>
+        private string PrimName(string name) => Results.SecondLife ? ScriptResults.ObjectText(name, 63) : CapPrimName(name);
+
+        private string PrimDesc(string desc) => Results.SecondLife ? ScriptResults.ObjectText(desc, 127) : CapPrimDesc(desc);
+
         private static string CapPrimName(string name)
         {
             name ??= string.Empty;
@@ -2959,6 +2972,7 @@ namespace Phlox.ScriptEngine
         public void llSetRemoteScriptAccessPin(int pin)
         {
             m_host.ScriptAccessPin = pin;
+            if (Results.SecondLife) ScriptSleep(200);
         }
         public void llRemoteLoadScriptPin(string target, string name, int pin, int running, int start_param)
         {
@@ -3129,15 +3143,21 @@ namespace Phlox.ScriptEngine
         }
         // The VM's own accounting of the script's memory, as Halcyon reads it (EngineInterface.GetFreeMemory and
         // GetUsedMemory: MemInfo.MemoryFree, MemInfo.MemoryUsed); the limit is MemoryInfo.MAX_MEMORY, llGetMemoryLimit's 128 KiB.
-        public int llGetFreeMemory() => m_thisScript?.ScriptState?.MemInfo?.MemoryFree ?? 0;
+        // Second Life's scripts have 64 KB. Phlox still lets the script use its own 128 KB; it only tells Second Life's number.
+        private const int SecondLifeMemory = 65536;
+
+        public int llGetFreeMemory() => Results.SecondLife
+            ? Math.Max(0, SecondLifeMemory - llGetUsedMemory())
+            : m_thisScript?.ScriptState?.MemInfo?.MemoryFree ?? 0;
         public int llGetUsedMemory() => m_thisScript?.ScriptState?.MemInfo?.MemoryUsed ?? 0;
         public int llSetMemoryLimit(int limit)
         {
+            if (Results.SecondLife) return limit <= SecondLifeMemory && limit >= llGetUsedMemory() ? 1 : 0;
             // Halcyon only accepts 128K (131072)
             if (limit == 131072) return 1;
             return 0;
         }
-        public int llGetMemoryLimit() { return 131072; /* 128 * 1024 */ }
+        public int llGetMemoryLimit() { return Results.SecondLife ? SecondLifeMemory : 131072; /* 128 * 1024 */ }
         /// <summary>
         /// The llScriptProfiler page (https://wiki.secondlife.com/wiki/LlScriptProfiler) says it switches script
         /// profiling on or off - PROFILE_SCRIPT_MEMORY (1)
@@ -4269,8 +4289,9 @@ namespace Phlox.ScriptEngine
             // Halcyon llSameGroup and HasMatchingGroup (LSLSystemAPI.cs:7919-7954): NULL_KEY matches a prim with no
             // group; an object or avatar matches when its group (an avatar's active group) is the prim's, no group
             // matching no group; a child agent never matches.
-            if (!UUID.TryParse(id, out UUID key)) return 0;
             UUID hostGroup = m_host.GroupID;
+            // Text that is not a key counts as NULL_KEY in Second Life.
+            if (!UUID.TryParse(id, out UUID key) && !Results.SecondLife) return 0;
             if (key == UUID.Zero) return hostGroup == UUID.Zero ? 1 : 0;
             // Check objects
             SceneObjectPart part = World?.GetSceneObjectPart(key);
@@ -4910,7 +4931,8 @@ namespace Phlox.ScriptEngine
         /// <summary>llRequestUsername and llRequestDisplayName: the account's name, as each of them writes it.</summary>
         private void RequestName(string id, Func<string, string> write)
         {
-            if (!UUID.TryParse(id, out UUID key)) { ReturnQueryKey(UUID.Zero); return; }
+            // Second Life gives a query key for any text, and no answer to it.
+            if (!UUID.TryParse(id, out UUID key)) { ReturnQueryKey(Results.SecondLife ? UUID.Random() : UUID.Zero); return; }
             UUID requestID = NewDataserverQuery();   // On the one dataserver path
             // Halcyon's 100 ms (LSLSystemAPI.cs:14852-14857).
             m_ScriptEngine.SysReturn(m_itemID, requestID.ToString(), 100);
@@ -5358,6 +5380,9 @@ namespace Phlox.ScriptEngine
             if (!IsOurs()) return 0;
             int handle = m_ScriptEngine.ListenManager.Add(m_localID, m_itemID, hostID, channel, name, filterKey, msg,
                 regexBitfield, saved);
+            if (handle < 0 && Results.SecondLife
+                && m_thisScript?.ScriptState?.ActiveListens?.Count >= m_ScriptEngine.ListenManager.MaxListensPerScript)
+                throw new InWorldz.Phlox.VM.VMException("Too Many Listens");   // Second Life stops the script
             if (handle > 0)
             {
                 saved.Handle = handle;
@@ -5481,7 +5506,7 @@ namespace Phlox.ScriptEngine
             // SL: "If item is missing from the prim's inventory then an error is shouted on DEBUG_CHANNEL"; "" as YEngine
             // and Halcyon (LSLSystemAPI.cs:12707-12712, which said it on channel 0 with its chat pause).
             ScriptShoutError("No item named '" + item + "'");
-            return string.Empty;
+            return Results.SecondLife ? UUID.Zero.ToString() : string.Empty;
         }
         public string llGetInventoryDesc(string item)
         {
@@ -5509,12 +5534,24 @@ namespace Phlox.ScriptEngine
         public int llGetInventoryPermMask(string item, int mask)
         {
             if (m_host == null) return -1;
+            if (Results.SecondLife)
+                return ScriptResults.SecondLifePermissions(m_host, m_host.Inventory.GetInventoryItem(item), true, mask);
             using (InventoryLock.Read(m_host.TaskInventory))
             {
                 foreach (var kvp in m_host.TaskInventory)
                 {
                     if (kvp.Value.Name == item)
                     {
+                        // PERM_ALL when every permission is there, as YEngine gives it.
+                        if (Results.Corrected && mask is >= 0 and <= 4)
+                            return ScriptResults.Permissions(mask switch
+                            {
+                                0 => kvp.Value.BasePermissions,
+                                1 => kvp.Value.CurrentPermissions,
+                                2 => kvp.Value.GroupPermissions,
+                                3 => kvp.Value.EveryonePermissions,
+                                _ => kvp.Value.NextPermissions,
+                            });
                         switch (mask)
                         {
                             case 0: return (int)kvp.Value.BasePermissions;
@@ -5812,7 +5849,7 @@ namespace Phlox.ScriptEngine
                 // Halcyon LSLSystemAPI.cs:14543-14547, the error, then its 100 ms (which replaces the 15).
                 ScriptShoutError("Notecard '" + name + "' could not be found.");
                 NotecardSleep(NOTECARD_COUNT_ERROR_DELAY);
-                return UUID.Zero.ToString();
+                return UnansweredQuery();
             }
             UUID queryID = NewDataserverQuery();
             bool cached = AnswerNotecardRead(notecard, queryID, c => c.LineCount.ToString(), name, "llGetNumberOfNotecardLines");
@@ -5833,7 +5870,7 @@ namespace Phlox.ScriptEngine
             {
                 // Halcyon GetNotecardSegment, LSLSystemAPI.cs:14624-14628 (no delay after it).
                 ScriptShoutError("Notecard '" + name + "' could not be found.");
-                return UUID.Zero.ToString();
+                return UnansweredQuery();
             }
             UUID queryID = NewDataserverQuery();
             int lineNum = line;
@@ -5858,18 +5895,20 @@ namespace Phlox.ScriptEngine
         public string llGetNotecardLineSync(string name, int line)
         {
             // SL: synchronous notecard read — returns the line directly (no dataserver event)
-            if (m_host == null || string.IsNullOrEmpty(name)) return "\n\n\n";
+            // NAK, the character 21 between two line ends: https://wiki.secondlife.com/wiki/LlGetNotecardLineSync
+            string notRead = Results.Corrected ? OpenSim.Region.ScriptEngine.Shared.ScriptBase.ScriptBaseClass.NAK : "\n\n\n";
+            if (m_host == null || string.IsNullOrEmpty(name)) return notRead;
             TaskInventoryItem item = FindInventoryItem(name, (int)AssetType.Notecard);
-            if (item == null) { ShoutError("Notecard '" + name + "' not found."); return "\n\n\n"; }
+            if (item == null) { ShoutError("Notecard '" + name + "' not found."); return notRead; }
             try
             {
                 AssetBase asset = World.AssetService.Get(item.AssetID.ToString());
-                if (asset == null || asset.Data == null) return "\n\n\n";
+                if (asset == null || asset.Data == null) return notRead;
                 string[] lines = PhloxNotecardCache.Card.SplitLines(StripNotecardHeader(asset.Data));
-                if (line < 0 || line >= lines.Length) return "\n\n\n";
+                if (line < 0 || line >= lines.Length) return notRead;
                 return lines[line].TrimEnd('\r');
             }
-            catch { return "\n\n\n"; }
+            catch { return notRead; }
         }
         public int llFindNotecardTextSync(string name, string text, int line, int caseSensitive)
         {
@@ -5915,7 +5954,7 @@ namespace Phlox.ScriptEngine
             {
                 ShoutError("No landmark named '" + name + "'");
                 ScriptSleep(1000);
-                return string.Empty;
+                return Results.SecondLife ? UUID.Zero.ToString() : string.Empty;
             }
 
             UUID queryID = NewDataserverQuery();
@@ -7030,6 +7069,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public LSLList llGetPrimitiveParams(LSLList parms)
         {
             if (m_host == null) return new LSLList();
+            if (Results.SecondLife) ScriptSleep(200);
             return GetPrimParams(new[] { m_host }, new List<ScenePresence>(), parms);
         }
 
@@ -8161,9 +8201,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     // (YEngine SetPointLight; Halcyon clipped the colour).
                     var shape = part.Shape;
                     shape.LightEntry     = enabled;
-                    shape.LightColorR    = Math.Clamp(color.X, 0f, 1f);
-                    shape.LightColorG    = Math.Clamp(color.Y, 0f, 1f);
-                    shape.LightColorB    = Math.Clamp(color.Z, 0f, 1f);
+                    shape.LightColorR    = Results.SecondLife ? ScriptResults.ColorByte(color.X) : Math.Clamp(color.X, 0f, 1f);
+                    shape.LightColorG    = Results.SecondLife ? ScriptResults.ColorByte(color.Y) : Math.Clamp(color.Y, 0f, 1f);
+                    shape.LightColorB    = Results.SecondLife ? ScriptResults.ColorByte(color.Z) : Math.Clamp(color.Z, 0f, 1f);
                     shape.LightIntensity = Math.Clamp(intensity, 0f, 1f);
                     shape.LightRadius    = Math.Clamp(radius, 0.1f, 20f);
                     shape.LightFalloff   = Math.Clamp(falloff, 0.01f, 2f);
@@ -8295,7 +8335,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
                 case PRIM_HEALTH:
                     // [ PRIM_HEALTH, float health ] (SL; Halcyon has no rule). The scene keeps no health for a prim,
-                    // so the value is accepted and dropped; it reads SL's default.
+                    // so it lasts only until the region restarts.
+                    if (PrimFloat(data[idx], out float health)) part.Health = health;
                     break;
 
                 case PRIM_COLLISION_SOUND:
@@ -8503,7 +8544,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 {
                     if (idx >= data.Length) break;
                     string name = data[idx++].ToString();
-                    part.Name = CapPrimName(name);
+                    part.Name = PrimName(name);
                     break;
                 }
 
@@ -8511,7 +8552,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 {
                     if (idx >= data.Length) break;
                     string desc = data[idx++].ToString();
-                    part.Description = CapPrimDesc(desc);
+                    part.Description = PrimDesc(desc);
                     break;
                 }
 
@@ -9157,6 +9198,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
                     }
 
+                    // Second Life's main grid gives nothing for these three, whatever its wiki says.
+                    case PRIM_CAST_SHADOWS or PRIM_PROJECTOR or PRIM_CLICK_ACTION when Results.SecondLife:
+                        break;
+
                     case PRIM_CAST_SHADOWS:
                         result.Add(0); // SL: it "will always return 0"; Halcyon has no rule
                         break;
@@ -9180,7 +9225,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
 
                     case PRIM_HEALTH:
-                        result.Add(0f); // SL: "Objects start with 0 health by default"; the scene keeps none
+                        result.Add(part.Health); // SL: "Objects start with 0 health by default"
                         break;
 
                     case PRIM_COLLISION_SOUND:
@@ -9323,6 +9368,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case PRIM_POINT_LIGHT:
                     {
                         var s = part.Shape;
+                        if (Results.SecondLife && !s.LightEntry)   // no light: no colour or range either
+                        {
+                            result.AddRange(new object[] { 0, Vector3.Zero, 0f, 0f, 0f });
+                            break;
+                        }
                         result.Add(s.LightEntry ? 1 : 0);
                         result.Add(new Vector3(s.LightColorR, s.LightColorG, s.LightColorB));
                         result.Add(s.LightIntensity);
@@ -9482,6 +9532,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public int llGetLinkNumberOfSides(int link)
         {
             if (m_host == null) return 0;
+            // A single prim has only link 0 in Second Life, as llGetLinkName has it here.
+            if (Results.SecondLife && link > 0 && m_host.ParentGroup?.PrimCount == 1) return 0;
             // Halcyon: the sides of every prim the link number selects.
             int sides = 0;
             foreach (SceneObjectPart part in GetLinkParts(link))
@@ -9496,7 +9548,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             SetColor(m_host, color, face);
         }
 
-        public Vector3 llGetColor(int face) => ColorOf(m_host, face);
+        public Vector3 llGetColor(int face) =>
+            Results.SecondLife && !HasFace(m_host, face) ? Vector3.One : ColorOf(m_host, face);
+
+        /// <summary>Is there such a face? Second Life takes one that is not there for white and solid.</summary>
+        private static bool HasFace(SceneObjectPart part, int face) =>
+            part != null && (face == ALL_SIDES || (face >= 0 && face < part.GetNumberOfSides()));
 
         /// <summary>llGetColor over any part, shared with osGetLinkColor (upstream LSL_Api.GetColor).</summary>
         private static Vector3 ColorOf(SceneObjectPart part, int face)
@@ -9531,7 +9588,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             SetAlpha(m_host, alpha, face);
         }
 
-        public float llGetAlpha(int face) => GetAlpha(m_host, face);
+        public float llGetAlpha(int face) => Results.SecondLife && !HasFace(m_host, face) ? 1f : GetAlpha(m_host, face);
 
         public void llSetTexture(string texture, int face)
         {
@@ -10801,12 +10858,25 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return parcel.GetSimulatorMaxPrimCount();
         }
 
-        public LSLList llGetParcelDetails(Vector3 pos, LSLList parms) => ParcelDetailsOf(World?.GetLandData(pos.X, pos.Y), parms);
+        public LSLList llGetParcelDetails(Vector3 pos, LSLList parms) => ParcelDetailsOf(ParcelAt(pos), parms);
 
-        /// <summary>llGetParcelDetails over a LandData, shared with osGetParcelDetails (by parcel id).</summary>
-        private LSLList ParcelDetailsOf(LandData land, LSLList parms)
+        /// <summary>The parcel at a position. Second Life takes a position outside the region to its nearest edge.</summary>
+        private ILandObject ParcelAt(Vector3 pos)
         {
-            if (land == null) return new LSLList(0);
+            if (World?.LandChannel == null) return null;
+            if (Results.SecondLife)
+            {
+                pos.X = Math.Clamp(pos.X, 0f, World.RegionInfo.RegionSizeX - 1f);
+                pos.Y = Math.Clamp(pos.Y, 0f, World.RegionInfo.RegionSizeY - 1f);
+            }
+            return World.LandChannel.GetLandObject(pos.X, pos.Y);
+        }
+
+        /// <summary>llGetParcelDetails over a parcel, shared with osGetParcelDetails (by parcel id).</summary>
+        private LSLList ParcelDetailsOf(ILandObject parcel, LSLList parms)
+        {
+            LandData land = parcel?.LandData;
+            if (land == null) return new LSLList();
             var ret = new LSLList();
             for (int idx = 0; idx < parms.Length; idx++)
             {
@@ -10819,8 +10889,23 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case 3: ret = ret.Append(land.GroupID.ToString()); break;
                     case 4: ret = ret.Append(land.Area); break;
                     case 5: ret = ret.Append(land.GlobalID.ToString()); break;
-                    case 6: ret = ret.Append(1); break; // SEE_AVATARS always true
-                    default: ret = ret.Append(0); break;
+                    case 6: ret = ret.Append(!Results.Corrected || land.SeeAVs ? 1 : 0); break;
+                    // From here on Phlox answered 0 for all; these are YEngine's values (LSL_Api.GetParcelDetails).
+                    case 7 when Results.Corrected: ret = ret.Append(parcel.GetParcelMaxPrimCount()); break;
+                    case 8 when Results.Corrected: ret = ret.Append(parcel.PrimCounts.Total); break;
+                    case 9 when Results.Corrected: ret = ret.Append(land.UserLocation); break;
+                    case 10 when Results.Corrected: ret = ret.Append(land.UserLookAt); break;
+                    case 11 when Results.Corrected: ret = ret.Append((int)land.LandingType); break;
+                    case 12 when Results.Corrected: ret = ret.Append((int)land.Flags); break;
+                    case 13 when Results.Corrected: ret = ret.Append(World.LSLScriptDanger(m_host, parcel) ? 1 : 0); break;
+                    case 64 when Results.Corrected: ret = ret.Append((int)land.Dwell); break;
+                    case 65 when Results.Corrected: ret = ret.Append(land.ClaimDate); break;
+                    case 66 when Results.Corrected:
+                        ret = ret.Append(new Vector3(parcel.CenterPoint.X, parcel.CenterPoint.Y, 0f)); break;
+                    // Second Life, as YEngine, gives nothing at all when it is asked for something unknown.
+                    default:
+                        if (Results.SecondLife) return new LSLList();
+                        ret = ret.Append(0); break;
                 }
             }
             return ret;
@@ -11462,9 +11547,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                             foreach (TaskInventoryItem script in part.Inventory.GetInventoryItems(InventoryType.LSL))
                             {
                                 if (m_ScriptEngine != null && m_ScriptEngine.HasScript(script.ItemID, out _))
-                                    total += InWorldz.Phlox.VM.MemoryInfo.MAX_MEMORY;
+                                    total += Results.SecondLife ? SecondLifeMemory : InWorldz.Phlox.VM.MemoryInfo.MAX_MEMORY;
                                 else if (engines.Any(e => e != null && e.HasScript(script.ItemID, out bool running) && running))
-                                    total += 16384;
+                                    total += Results.SecondLife ? SecondLifeMemory : 16384;
                             }
                         break;
                 }
@@ -11496,6 +11581,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             {
                 int p; try { p = Convert.ToInt32(param); } catch { continue; }
                 p = KnownDetail(p);
+                if (Results.Corrected && ScriptResults.CombatAndPermissionDetails(p, part, null) is { } details)
+                {
+                    ret.AddRange(details);
+                    continue;
+                }
                 switch (p)
                 {
                     case OBJECT_NAME:     ret.Add(part.Name); break;
@@ -11537,7 +11627,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_RENDER_WEIGHT:        ret.Add(0); break;
                     case OBJECT_HOVER_HEIGHT:         ret.Add(0f); break;
                     case OBJECT_BODY_SHAPE_TYPE:      ret.Add(-1f); break;
-                    case OBJECT_LAST_OWNER_ID:        ret.Add(grp.LastOwnerID.ToString()); break;
+                    // NULL_KEY in Second Life for an object that never changed hands
+                    case OBJECT_LAST_OWNER_ID:
+                        ret.Add((Results.SecondLife && grp.LastOwnerID == grp.OwnerID ? UUID.Zero : grp.LastOwnerID).ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add((int)part.ClickAction); break;
                     // OBJECT_OMEGA onwards, with the values YEngine gives (LSL_Api.llGetObjectDetails)
                     case OBJECT_OMEGA:                ret.Add(part.AngularVelocity); break;
@@ -11599,6 +11691,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             {
                 int p; try { p = Convert.ToInt32(param); } catch { continue; }
                 p = KnownDetail(p);
+                if (Results.Corrected && ScriptResults.CombatAndPermissionDetails(p, null, sp) is { } details)
+                {
+                    ret.AddRange(details);
+                    continue;
+                }
                 switch (p)
                 {
                     case OBJECT_NAME:     ret.Add(sp.Name); break;
@@ -11675,7 +11772,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             // Return [min_corner, max_corner] relative to the root prim.
             // This tree's GetBoundingBox already returns root-relative coords — no position subtraction needed.
-            var empty = new LSLList(new object[] { Vector3.Zero, Vector3.Zero });
+            var empty = Results.SecondLife ? new LSLList() : new LSLList(new object[] { Vector3.Zero, Vector3.Zero });
 
             if (!UUID.TryParse(obj, out UUID objID) || objID == UUID.Zero)
                 return empty;
@@ -11749,6 +11846,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public int llGetObjectPermMask(int mask)
         {
             if (m_host == null) return 0;
+            if (Results.SecondLife) return ScriptResults.SecondLifePermissions(m_host, null, false, mask);
+            // PERM_ALL when every permission is there, as YEngine gives it, so that a script can compare with it.
+            if (Results.Corrected)
+                return mask switch
+                {
+                    0 => ScriptResults.Permissions(m_host.BaseMask),
+                    1 => ScriptResults.Permissions(m_host.OwnerMask),
+                    2 => ScriptResults.Permissions(m_host.GroupMask),
+                    3 => ScriptResults.Permissions(m_host.EveryoneMask),
+                    4 => ScriptResults.Permissions(m_host.NextOwnerMask),
+                    _ => 0,
+                };
             // mask: 0=Base, 1=Owner, 2=Group, 3=Everyone, 4=NextOwner
             switch (mask)
             {
@@ -13939,9 +14048,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// <summary>OSSL_Api.cs:6427-6438 - ungated upstream. llGetParcelDetails for the parcel with that id.</summary>
         public LSLList osGetParcelDetails(string id, LSLList param)
         {
-            if (!UUID.TryParse(id, out UUID parcelID)) return new LSLList(0);
+            if (!UUID.TryParse(id, out UUID parcelID)) return new LSLList();
             ILandObject parcel = World?.LandChannel?.GetLandObject(parcelID);
-            return ParcelDetailsOf(parcel?.LandData, param);
+            return ParcelDetailsOf(parcel, param);
         }
 
         // ── OSSL draw and dynamic-texture functions, ported from OSSL_Api.cs (line cited per function).
@@ -14834,6 +14943,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             const int LSL_STATUS_NOT_FOUND = 1003;
             const int LSL_STATUS_NOT_SUPPORTED = 1004;
             const int LSL_STATUS_MALFORMED_PARAMS = 1000;
+            const int LSL_STATUS_BOUNDS_ERROR = 1002;
 
             if (face < 0 || face > part.GetNumberOfSides() - 1)
                 return LSL_STATUS_NOT_FOUND;
@@ -14843,7 +14953,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             MediaEntry me = module.GetMediaEntry(part, face);
             if (me == null) me = new MediaEntry();
-
+            if (Results.SecondLife && module.GetMediaEntry(part, face) == null)   // everyone may use and control new media
+                me.InteractPermissions = me.ControlPermissions = MediaPermission.All;
 
             int i = 0;
             while (i < rules.Length - 1)
@@ -14865,8 +14976,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case PRIM_MEDIA_AUTO_SCALE: me.AutoScale = (rules.GetLSLIntegerItem(i++) != 0); break;
                     case PRIM_MEDIA_AUTO_ZOOM: me.AutoZoom = (rules.GetLSLIntegerItem(i++) != 0); break;
                     case PRIM_MEDIA_FIRST_CLICK_INTERACT: me.InteractOnFirstClick = (rules.GetLSLIntegerItem(i++) != 0); break;
-                    case PRIM_MEDIA_WIDTH_PIXELS: me.Width = rules.GetLSLIntegerItem(i++); break;
-                    case PRIM_MEDIA_HEIGHT_PIXELS: me.Height = rules.GetLSLIntegerItem(i++); break;
+                    case PRIM_MEDIA_WIDTH_PIXELS:
+                        me.Width = rules.GetLSLIntegerItem(i++);
+                        if (Results.SecondLife && me.Width is < 0 or > ScriptResults.MaxMediaPixels) return LSL_STATUS_BOUNDS_ERROR;
+                        break;
+                    case PRIM_MEDIA_HEIGHT_PIXELS:
+                        me.Height = rules.GetLSLIntegerItem(i++);
+                        if (Results.SecondLife && me.Height is < 0 or > ScriptResults.MaxMediaPixels) return LSL_STATUS_BOUNDS_ERROR;
+                        break;
                     case PRIM_MEDIA_WHITELIST_ENABLE: me.EnableWhiteList = (rules.GetLSLIntegerItem(i++) != 0); break;
                     case PRIM_MEDIA_WHITELIST:
                         string[] rawUrls = rules.GetLSLStringItem(i++).Split(new char[] { ',' });
@@ -15448,9 +15565,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         // ── Strings ────────────────────────────────────────────────────────────
 
-        public int llStringLength(string str) => str?.Length ?? 0;
-        public string llToUpper(string src) => src?.ToUpper() ?? string.Empty;
-        public string llToLower(string src) => src?.ToLower() ?? string.Empty;
+        public int llStringLength(string str) => Results.SecondLife ? ScriptResults.Length(str) : str?.Length ?? 0;
+        public string llToUpper(string src) => (Results.Corrected ? src?.ToUpperInvariant() : src?.ToUpper()) ?? string.Empty;
+        // The invariant culture, so that the operating system's language does not change the answer.
+        public string llToLower(string src) => (Results.Corrected ? src?.ToLowerInvariant() : src?.ToLower()) ?? string.Empty;
 
         // SL's range rule for llGetSubString, llDeleteSubString, llList2List, llDeleteSubList and llListReplaceList (SL
         // wiki, e.g. https://wiki.secondlife.com/wiki/LlList2List): a negative index counts from the end of the list,
@@ -15470,6 +15588,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         public string llGetSubString(string src, int start, int end)
         {
+            if (Results.SecondLife) return ScriptResults.SubString(src, start, end, true);
             if (src == null) return string.Empty;
             int len = src.Length;
             NormaliseLslRange(len, ref start, ref end);
@@ -15485,6 +15604,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         public string llDeleteSubString(string src, int start, int end)
         {
+            if (Results.SecondLife) return ScriptResults.SubString(src, start, end, false);
             if (src == null) return string.Empty;
             int len = src.Length;
             NormaliseLslRange(len, ref start, ref end);
@@ -15502,12 +15622,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             if (dst == null) dst = string.Empty;
             if (src == null) src = string.Empty;
-            position = Math.Max(0, Math.Min(position, dst.Length));
-            return dst.Insert(position, src);
+            return ScriptResults.Insert(dst, position, src, Results.SecondLife);
         }
 
         public int llSubStringIndex(string source, string pattern)
-            => source?.IndexOf(pattern, StringComparison.Ordinal) ?? -1;
+            => source == null ? -1 : Results.SecondLife ? ScriptResults.IndexOf(source, pattern) : source.IndexOf(pattern, StringComparison.Ordinal);
 
         public int iwSubStringIndex(string source, string pattern, int offset, int isCaseSensitive)
         {
@@ -15699,7 +15818,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
 
         public string llStringToBase64(string str) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(str ?? ""));
-        public string llBase64ToString(string str) { try { return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(str ?? "")).Replace("\uFFFD", "?"); } catch { return string.Empty; } }
+        public string llBase64ToString(string str)
+        {
+            if (Results.SecondLife) return ScriptResults.Base64ToText(str ?? "");
+            try { return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(str ?? "")).Replace("\uFFFD", "?"); } catch { return string.Empty; }
+        }
         public string llIntegerToBase64(int number)
         {
             char[] imdt = new char[8];
@@ -15890,6 +16013,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     using (var hmac = new System.Security.Cryptography.HMACSHA1(keyBytes))
                         hash = hmac.ComputeHash(msgBytes);
                     break;
+                case "sha224" when Results.Corrected:
+                    hash = ScriptResults.HmacSha224(keyBytes, msgBytes);
+                    break;
                 case "sha256":
                     using (var hmac = new System.Security.Cryptography.HMACSHA256(keyBytes))
                         hash = hmac.ComputeHash(msgBytes);
@@ -15909,10 +16035,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return Convert.ToBase64String(hash);
         }
         public string llGenerateKey() => UUID.Random().ToString();
-        public string llEscapeURL(string url) => Uri.EscapeDataString(url ?? "");
-        public string llUnescapeURL(string url) => Uri.UnescapeDataString(url ?? "");
+        public string llEscapeURL(string url) => Results.SecondLife ? ScriptResults.EscapeUrl(url ?? "") : Uri.EscapeDataString(url ?? "");
+        public string llUnescapeURL(string url) => Results.SecondLife ? ScriptResults.UnescapeUrl(url ?? "") : Uri.UnescapeDataString(url ?? "");
         public string llChar(int unicode)
         {
+            if (Results.Corrected) return ScriptResults.Character(unicode);
             // SL: returns a one-character string from a Unicode codepoint
             if (unicode < 0) return string.Empty;
             // SL allows U+0000 but returns empty for negatives
@@ -15922,6 +16049,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public int llOrd(string src, int index)
         {
+            if (Results.SecondLife) return ScriptResults.CodePoint(src ?? string.Empty, index);
             // SL: returns the Unicode codepoint of the character at index
             if (string.IsNullOrEmpty(src)) return 0;
             if (index < 0) index = src.Length + index; // negative indexing
@@ -15971,12 +16099,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // Halcyon's llList2Vector / llList2Rot (:6582-6600), a string element read by Halcyon's parser.
         public Vector3 llList2Vector(LSLList src, int index)
         {
+            if (Results.SecondLife && !(src?.Data.ElementAtOrDefault(index < 0 ? src.Length + index : index) is Vector3)) return Vector3.Zero;
             if (src == null) return Vector3.Zero;
             if (index < 0) index = src.Length + index;
             return src.GetVector3Item(index);
         }
         public Quaternion llList2Rot(LSLList src, int index)
         {
+            if (Results.SecondLife && !(src?.Data.ElementAtOrDefault(index < 0 ? src.Length + index : index) is Quaternion)) return Quaternion.Identity;
             if (src == null) return Quaternion.Identity;
             if (index < 0) index = src.Length + index;
             return src.GetQuaternionItem(index);
@@ -16037,14 +16167,39 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public LSLList llCSV2List(string src)
         {
+            if (Results.Corrected)
+                return new LSLList(ScriptResults.CsvToList(src ?? string.Empty, Results.SecondLife).ToArray<object>());
             if (string.IsNullOrEmpty(src)) return new LSLList();
             var parts = src.Split(',');
             var result = new object[parts.Length];
             for (int i = 0; i < parts.Length; i++) result[i] = parts[i].Trim();
             return new LSLList(result);
         }
+        /// <summary>
+        /// YEngine's sort, which is Second Life's: a list that does not divide into strides is returned as it is, and items
+        /// are only compared with items of their own type, so [3, "a", 1, "b", 2] becomes [1, "a", 2, "b", 3].
+        /// </summary>
+        private static object[] SortAsSharedApi(object[] items, int stride, int ascending)
+        {
+            var typed = new LSL_Types.list(items.Select(o => o switch
+            {
+                int i => new LSL_Types.LSLInteger(i),
+                float f => new LSL_Types.LSLFloat(f),
+                string s => (object)new LSL_Types.LSLString(s),
+                _ => o,
+            }).ToArray());
+            return typed.Sort(stride, ascending != 0).Data.Select(o => o switch
+            {
+                LSL_Types.LSLInteger i => i.value,
+                LSL_Types.LSLFloat f => (float)f.value,
+                LSL_Types.LSLString s => (object)s.m_string,
+                _ => o,
+            }).ToArray();
+        }
+
         public LSLList llListSort(LSLList src, int stride, int ascending)
         {
+            if (Results.Corrected && src != null) return new LSLList(SortAsSharedApi(src.Data, stride, ascending));
             if (src == null || src.Length == 0) return new LSLList();
             if (stride < 1) stride = 1;
             int len = src.Length;
@@ -16125,8 +16280,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             Array.Copy(dest.Data, start, result, start + src.Length, len - start);
             return new LSLList(result);
         }
+        /// <summary>Items are the same only when their types are too: neither "2" nor 2.0 is 2.</summary>
+        private static int FindTyped(LSLList src, LSLList test, int instance)
+        {
+            object[] items = src.Data, wanted = test.Data;
+            return ScriptResults.FindList(items.Length, wanted.Length, instance, (i, j) => Equals(items[i], wanted[j]));
+        }
+
         public int llListFindList(LSLList src, LSLList test)
         {
+            if (Results.Corrected && src != null && test != null) return FindTyped(src, test, 0);
             if (src == null || test == null || test.Length == 0 || src.Length < test.Length) return -1;
             for (int i = 0; i <= src.Length - test.Length; i++)
             {
@@ -16143,6 +16306,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public int llListFindListNext(LSLList src, LSLList test, int ofs)
         {
+            // The number is which match to give, from 0, or from -1 for the last one backwards.
+            if (Results.Corrected && src != null && test != null) return FindTyped(src, test, ofs);
             // SL: like llListFindList but starts searching from offset ofs
             if (src == null || test == null || test.Length == 0 || src.Length < test.Length) return -1;
             if (ofs < 0) ofs = 0;
@@ -16293,6 +16458,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 try { nums.Add(Convert.ToDouble(o)); } catch { }
             if (nums.Count == 0) return 0f;
             nums.Sort();
+            if (Results.SecondLife)
+                return (float)ScriptResults.Statistics(operation, src.Data.Where(o => o is int or float).Select(Convert.ToDouble).Order().ToList(), false);
             switch (operation)
             {
                 case LIST_STAT_RANGE: return (float)(nums[nums.Count - 1] - nums[0]);
@@ -16982,6 +17149,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             // SL: converts world position to HUD screen coordinates.
             // Requires viewer camera data not available server-side. Return center screen as default.
+            // Only a script in a HUD gets a position at all.
+            if (Results.Corrected && m_host?.ParentGroup is not { IsAttachment: true, AttachmentPoint: >= 31 and <= 38 })
+                return Vector3.Zero;
             return new Vector3(0.5f, 0.5f, 0f);
         }
 
@@ -17020,6 +17190,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public string llLinksetDataReadProtected(string name, string pass)
         {
             if (m_host?.ParentGroup?.LinksetData == null || string.IsNullOrEmpty(name))
+                return string.Empty;
+            // Second Life reads a key without a password only with llLinksetDataRead.
+            if (Results.SecondLife && !string.IsNullOrEmpty(pass) && !m_host.ParentGroup.LinksetData.IsLinksetDataKeyProtected(name))
                 return string.Empty;
             return m_host.ParentGroup.LinksetData.Get(name, pass) ?? string.Empty;
         }
@@ -17166,7 +17339,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             if (m_host?.ParentGroup?.LinksetData == null)
                 return new LSLList();
-            string[] keys = m_host.ParentGroup.LinksetData.ListKeys(start, count);
+            string[] keys = m_host.ParentGroup.LinksetData.ListKeys(start, count, Results.Corrected);
             return new LSLList(keys);
         }
 
@@ -17174,7 +17347,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             if (string.IsNullOrEmpty(pattern) || m_host?.ParentGroup?.LinksetData == null)
                 return new LSLList();
-            string[] keys = m_host.ParentGroup.LinksetData.ListKeysByPatttern(pattern, start, count);
+            string[] keys = m_host.ParentGroup.LinksetData.ListKeysByPatttern(pattern, start, count, Results.Corrected);
             return new LSLList(keys);
         }
         public string iwRequestAnimationData(string name)
@@ -17649,486 +17822,20 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             m_log.LogWarning("[PhloxAPI]: llCastRay refused for script {0} in {1}; refused casts since its last warning: {2}; reason: {3}",
                 m_itemID, m_host?.Name, refused, reason);
         }
-        // ── JSON ───────────────────────────────────────────────────────────────
-        // The getters read the text with System.Text.Json. A leading byte-order mark is skipped, as Halcyon's
-        // StripBOM does (LSLSystemAPI.cs:15272); an integer specifier indexes an array and a string specifier names an
-        // object member, anything else is JSON_INVALID (Halcyon JsonGetSpecific, :15585-15598; YEngine JsonFind).
+        // ── JSON (ScriptJson, shared with YEngine's Second Life mode) ─────────
+        public string llJsonGetValue(string json, LSLList specifiers) => ScriptJson.Get(json, specifiers?.Data, Results.SecondLife);
 
-        public string llJsonGetValue(string json, LSLList specifiers)
-        {
-            if (specifiers == null || !TryJsonFind(json, specifiers.Data, out var el)) return JSON_INVALID;
-            // SL: llJsonGetValue("true", []) is JSON_TRUE; a null value gives JSON_NULL. A string comes back unquoted;
-            // numbers, objects and arrays as their JSON text.
-            return el.ValueKind switch
-            {
-                System.Text.Json.JsonValueKind.String => el.GetString() ?? string.Empty,
-                System.Text.Json.JsonValueKind.True   => JSON_TRUE,
-                System.Text.Json.JsonValueKind.False  => JSON_FALSE,
-                System.Text.Json.JsonValueKind.Null   => JSON_NULL,
-                _                                     => el.GetRawText()
-            };
-        }
+        public string llJsonValueType(string json, LSLList specifiers) => ScriptJson.ValueType(json, specifiers?.Data, Results.SecondLife);
 
-        public string llJsonValueType(string json, LSLList specifiers)
-        {
-            if (!TryJsonFind(json, specifiers?.Data ?? Array.Empty<object>(), out var el)) return JSON_INVALID;
-            return el.ValueKind switch
-            {
-                System.Text.Json.JsonValueKind.Object => JSON_OBJECT,
-                System.Text.Json.JsonValueKind.Array  => JSON_ARRAY,
-                System.Text.Json.JsonValueKind.Number => JSON_NUMBER,
-                System.Text.Json.JsonValueKind.String => JSON_STRING,
-                System.Text.Json.JsonValueKind.True   => JSON_TRUE,
-                System.Text.Json.JsonValueKind.False  => JSON_FALSE,
-                System.Text.Json.JsonValueKind.Null   => JSON_NULL,
-                _                                     => JSON_INVALID
-            };
-        }
+        public string llJsonSetValue(string json, LSLList specifiers, string value) =>
+            // Without [LL-Functions] CorrectedResults, no specifiers is JSON_INVALID, as before.
+            specifiers?.Data.Length == 0 && !Results.Corrected ? "\uFDD0" : ScriptJson.Set(json, specifiers?.Data, value, Results.SecondLife);
 
-        /// <summary>Parse <paramref name="json"/> and follow <paramref name="path"/>; false when either fails.</summary>
-        private static bool TryJsonFind(string json, object[] path, out System.Text.Json.JsonElement found)
-        {
-            found = default;
-            if (!TryJsonParse(json, out var cur)) return false;
-            foreach (object seg in path)
-            {
-                if (cur.ValueKind == System.Text.Json.JsonValueKind.Array && seg is int idx)
-                {
-                    if (idx < 0 || idx >= cur.GetArrayLength()) return false;
-                    cur = cur[idx];
-                }
-                else if (cur.ValueKind == System.Text.Json.JsonValueKind.Object && seg is string key)
-                {
-                    if (!cur.TryGetProperty(key, out var next)) return false;
-                    cur = next;
-                }
-                else return false;
-            }
-            found = cur;
-            return true;
-        }
+        public string llList2Json(string type, LSLList values) =>
+            ScriptJson.FromList(type, values?.Data, Results.SecondLife, o => ListElementStrings(new LSLList(new object[] { o })).First());
 
-        /// <summary>The JSON text as an element that outlives its document; false when it is not JSON.</summary>
-        private static bool TryJsonParse(string json, out System.Text.Json.JsonElement root)
-        {
-            root = default;
-            json = StripBom(json);
-            if (string.IsNullOrWhiteSpace(json)) return false;
-            try
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(json);
-                root = doc.RootElement.Clone();
-                return true;
-            }
-            catch (System.Text.Json.JsonException) { return false; }
-        }
+        public LSLList llJson2List(string src) => new LSLList(ScriptJson.ToList(src, Results.SecondLife));
 
-        private static string StripBom(string s) => s?.TrimStart('﻿');
-
-        /// <summary>
-        /// A string as a JSON string: quoted, with the quote, the backslash and every control character escaped. Other
-        /// characters are written as they are (System.Text.Json's serializer would write non-ASCII as \u escapes).
-        /// </summary>
-        private static string JsonQuote(string s)
-        {
-            var sb = new StringBuilder(s.Length + 2);
-            sb.Append('"');
-            foreach (char c in s)
-            {
-                switch (c)
-                {
-                    case '"': sb.Append("\\\""); break;
-                    case '\\': sb.Append("\\\\"); break;
-                    case '\b': sb.Append("\\b"); break;
-                    case '\f': sb.Append("\\f"); break;
-                    case '\n': sb.Append("\\n"); break;
-                    case '\r': sb.Append("\\r"); break;
-                    case '\t': sb.Append("\\t"); break;
-                    default:
-                        if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
-                        else sb.Append(c);
-                        break;
-                }
-            }
-            sb.Append('"');
-            return sb.ToString();
-        }
-
-        /// <summary>A number as JSON writes one (RFC 8259): no NaN, Infinity, thousands separators or spaces.</summary>
-        private static readonly System.Text.RegularExpressions.Regex JsonNumber =
-            new(@"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-        // LSL JSON special constants — values match Phlox DefaultConstants.cs
-        private const string JSON_INVALID = "\uFDD0";
-        private const string JSON_OBJECT  = "\uFDD1";
-        private const string JSON_ARRAY   = "\uFDD2";
-        private const string JSON_NUMBER  = "\uFDD3";
-        private const string JSON_STRING  = "\uFDD4";
-        private const string JSON_NULL    = "\uFDD5";
-        private const string JSON_TRUE    = "\uFDD6";
-        private const string JSON_FALSE   = "\uFDD7";
-        private const string JSON_DELETE  = "\uFDD8";
-
-        public string llJsonSetValue(string json, LSLList specifiers, string value)
-        {
-            if (specifiers == null || specifiers.Data.Length == 0)
-                return JSON_INVALID;
-            json = StripBom(json);
-            try
-            {
-                // Empty input: the specifiers build the whole value, so an index starts an array, as Halcyon and
-                // YEngine start one (llJsonSetValue("", [0], "x") is ["x"]), and a key starts an object.
-                if (string.IsNullOrEmpty(json))
-                    return JsonNodeSerialize(JsonBuildRest(specifiers.Data, 0, value));
-                using var doc = System.Text.Json.JsonDocument.Parse(json);
-                // Clone root into a mutable structure, apply the set, serialize back
-                var root = JsonElementToNode(doc.RootElement);
-                if (root == null) return JSON_INVALID;
-                if (!JsonSetAtPath(root, specifiers.Data, 0, value))
-                    return JSON_INVALID;
-                return JsonNodeSerialize(root);
-            }
-            catch { return JSON_INVALID; }
-        }
-
-        // ── JSON mutable node types ───────────────────────────────────────────
-        // System.Text.Json is read-only, so we convert to simple mutable wrappers.
-
-        private abstract class JNode { }
-        private class JObject : JNode
-        {
-            public List<KeyValuePair<string, JNode>> Members = new();
-            public bool TryGet(string key, out JNode val)
-            {
-                foreach (var kv in Members)
-                    if (kv.Key == key) { val = kv.Value; return true; }
-                val = null;
-                return false;
-            }
-            public void Set(string key, JNode val)
-            {
-                for (int i = 0; i < Members.Count; i++)
-                    if (Members[i].Key == key) { Members[i] = new(key, val); return; }
-                Members.Add(new(key, val));
-            }
-            public bool Remove(string key)
-            {
-                for (int i = 0; i < Members.Count; i++)
-                    if (Members[i].Key == key) { Members.RemoveAt(i); return true; }
-                return false;
-            }
-        }
-        private class JArray : JNode { public List<JNode> Items = new(); }
-        private class JValue : JNode { public string Raw; public JValue(string raw) { Raw = raw; } }
-
-        private static JNode JsonElementToNode(System.Text.Json.JsonElement el)
-        {
-            switch (el.ValueKind)
-            {
-                case System.Text.Json.JsonValueKind.Object:
-                    var obj = new JObject();
-                    foreach (var prop in el.EnumerateObject())
-                        obj.Members.Add(new(prop.Name, JsonElementToNode(prop.Value)));
-                    return obj;
-                case System.Text.Json.JsonValueKind.Array:
-                    var arr = new JArray();
-                    foreach (var item in el.EnumerateArray())
-                        arr.Items.Add(JsonElementToNode(item));
-                    return arr;
-                default:
-                    return new JValue(el.GetRawText());
-            }
-        }
-
-        private static string JsonNodeSerialize(JNode node)
-        {
-            if (node is JObject obj)
-            {
-                var sb = new System.Text.StringBuilder("{");
-                for (int i = 0; i < obj.Members.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append(JsonQuote(obj.Members[i].Key));
-                    sb.Append(':');
-                    sb.Append(JsonNodeSerialize(obj.Members[i].Value));
-                }
-                sb.Append('}');
-                return sb.ToString();
-            }
-            if (node is JArray arr)
-            {
-                var sb = new System.Text.StringBuilder("[");
-                for (int i = 0; i < arr.Items.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append(JsonNodeSerialize(arr.Items[i]));
-                }
-                sb.Append(']');
-                return sb.ToString();
-            }
-            if (node is JValue val) return val.Raw;
-            return "null";
-        }
-
-        /// <summary>
-        /// Convert an LSL value string to a JNode for insertion into the tree. JSON_TRUE, JSON_FALSE and JSON_NULL, and
-        /// the plain words true, false and null, are literals (Halcyon DetectJson and YEngine JsonSetSpecific agree);
-        /// framed JSON objects and arrays are parsed; a number is written bare only when it is a JSON number; anything
-        /// else, quoted values included, is a JSON string.
-        /// </summary>
-        private static JNode JsonValueToNode(string value)
-        {
-            if (value == null) return new JValue("null");
-            if (value == JSON_TRUE || value == "true") return new JValue("true");
-            if (value == JSON_FALSE || value == "false") return new JValue("false");
-            if (value == JSON_NULL || value == "null") return new JValue("null");
-            // If it looks like JSON structure, parse it
-            string trimmed = value.Trim();
-            if ((trimmed.StartsWith("{") && trimmed.EndsWith("}")) ||
-                (trimmed.StartsWith("[") && trimmed.EndsWith("]")))
-            {
-                try
-                {
-                    using var d = System.Text.Json.JsonDocument.Parse(trimmed);
-                    return JsonElementToNode(d.RootElement);
-                }
-                catch { /* fall through to string */ }
-            }
-            if (JsonNumber.IsMatch(trimmed)) return new JValue(trimmed);
-            return new JValue(JsonQuote(value));
-        }
-
-        /// <summary>
-        /// Recursively set/delete a value at the given specifier path.
-        /// Faithful port of Halcyon's JsonSetSpecific / JsonBuildRestOfSpec logic.
-        /// </summary>
-        private bool JsonSetAtPath(JNode node, object[] specs, int i, string value)
-        {
-            if (i >= specs.Length) return false;
-            object spec = specs[i];
-            bool isLast = (i == specs.Length - 1);
-            bool isDelete = (value == JSON_DELETE);
-
-            if (node is JArray arr)
-            {
-                if (!(spec is int))
-                {
-                    if (int.TryParse(spec.ToString(), out int parsed)) spec = parsed;
-                    else return false;
-                }
-                int idx = (int)spec;
-
-                if (idx == JSON_APPEND)
-                {
-                    // Append: build the rest of the path as a new subtree
-                    arr.Items.Add(JsonBuildRest(specs, i + 1, value));
-                    return true;
-                }
-                if (idx < 0 || idx > arr.Items.Count) return false;
-                if (idx == arr.Items.Count)
-                {
-                    if (isDelete) return false;
-                    arr.Items.Add(JsonBuildRest(specs, i + 1, value));
-                    return true;
-                }
-                if (isLast)
-                {
-                    if (isDelete) { arr.Items.RemoveAt(idx); return true; }
-                    arr.Items[idx] = JsonBuildRest(specs, i + 1, value);
-                    return true;
-                }
-                // Recurse into existing element
-                var child = arr.Items[idx];
-                // If child type doesn't match next specifier, replace subtree
-                object nextSpec = specs[i + 1];
-                bool nextIsInt = (nextSpec is int) || int.TryParse(nextSpec.ToString(), out _);
-                if ((nextIsInt && !(child is JArray)) || (!nextIsInt && !(child is JObject)))
-                {
-                    arr.Items[idx] = JsonBuildRest(specs, i + 1, value);
-                    return true;
-                }
-                return JsonSetAtPath(child, specs, i + 1, value);
-            }
-            else if (node is JObject obj)
-            {
-                string key;
-                if (spec is string skey) key = skey;
-                else key = spec.ToString();
-
-                if (isLast)
-                {
-                    if (isDelete) return obj.Remove(key);
-                    obj.Set(key, JsonBuildRest(specs, i + 1, value));
-                    return true;
-                }
-                if (obj.TryGet(key, out JNode objChild))
-                {
-                    // Recurse into existing member
-                    object nextSpec = specs[i + 1];
-                    bool nextIsInt = (nextSpec is int) || int.TryParse(nextSpec.ToString(), out _);
-                    if ((nextIsInt && !(objChild is JArray)) || (!nextIsInt && !(objChild is JObject)))
-                    {
-                        obj.Set(key, JsonBuildRest(specs, i + 1, value));
-                        return true;
-                    }
-                    return JsonSetAtPath(objChild, specs, i + 1, value);
-                }
-                else
-                {
-                    if (isDelete) return false;
-                    obj.Set(key, JsonBuildRest(specs, i + 1, value));
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Build a new subtree for the remaining specifiers.
-        /// Port of Halcyon's JsonBuildRestOfSpec.
-        /// </summary>
-        private JNode JsonBuildRest(object[] specs, int i, string value)
-        {
-            if (i >= specs.Length)
-                return JsonValueToNode(value);
-
-            object spec = specs[i];
-            bool specIsInt = (spec is int) || int.TryParse(spec.ToString(), out _);
-
-            if (specIsInt)
-            {
-                var arr = new JArray();
-                arr.Items.Add(JsonBuildRest(specs, i + 1, value));
-                return arr;
-            }
-            else
-            {
-                var obj = new JObject();
-                obj.Set(spec.ToString(), JsonBuildRest(specs, i + 1, value));
-                return obj;
-            }
-        }
-
-        /// <summary>
-        /// SL (llList2Json, https://wiki.secondlife.com/wiki/LlList2Json): string items are treated as JSON text;
-        /// true, false and null (and JSON_TRUE, JSON_FALSE,
-        /// JSON_NULL) become literals; strings are trimmed; JSON objects, arrays and quoted strings are kept as they are;
-        /// a string that holds a valid JSON number is converted to a JSON string; a JSON_OBJECT list must be strided
-        /// key, value
-        /// pairs, else JSON_INVALID (Halcyon :15438-15444).
-        /// </summary>
-        public string llList2Json(string type, LSLList values)
-        {
-            if (values == null) return JSON_INVALID;
-            try
-            {
-                if (type == JSON_ARRAY)
-                {
-                    var sb = new System.Text.StringBuilder("[");
-                    for (int i = 0; i < values.Data.Length; i++)
-                    {
-                        if (i > 0) sb.Append(',');
-                        sb.Append(JsonValueFromObject(values.Data[i]));
-                    }
-                    sb.Append(']');
-                    return sb.ToString();
-                }
-                else if (type == JSON_OBJECT)
-                {
-                    if (values.Data.Length % 2 != 0) return JSON_INVALID;
-                    var sb = new System.Text.StringBuilder("{");
-                    for (int i = 0; i < values.Data.Length; i += 2)
-                    {
-                        if (!(values.Data[i] is string key)) return JSON_INVALID;
-                        if (i > 0) sb.Append(',');
-                        sb.Append(JsonQuote(key));
-                        sb.Append(':');
-                        sb.Append(JsonValueFromObject(values.Data[i + 1]));
-                    }
-                    sb.Append('}');
-                    return sb.ToString();
-                }
-                return JSON_INVALID;
-            }
-            catch { return JSON_INVALID; }
-        }
-
-        /// <summary>One llList2Json item as JSON text.</summary>
-        private static string JsonValueFromObject(object o)
-        {
-            if (o == null) return "null";
-            if (o is int iv) return iv.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (o is float || o is double)
-            {
-                double d = Convert.ToDouble(o);
-                // JSON has no NaN or infinity; they go as strings, as YEngine writes them (LSL_Api.cs ListToJson).
-                if (double.IsNaN(d)) return "\"NaN\"";
-                if (double.IsInfinity(d)) return d > 0 ? "\"Inf\"" : "\"-Inf\"";
-                return o is float fv ? fv.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                                     : d.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            }
-            if (o is string sv)
-            {
-                string t = sv.Trim();
-                if (t == JSON_TRUE || t == "true") return "true";
-                if (t == JSON_FALSE || t == "false") return "false";
-                if (t == JSON_NULL || t == "null") return "null";
-                if (IsFramedJson(t)) return t;
-                return JsonQuote(t);
-            }
-            return JsonQuote(ListElementStrings(new LSLList(new object[] { o })).First());
-        }
-
-        /// <summary>An object, an array or a quoted string that is valid JSON, which llList2Json keeps as it is.</summary>
-        private static bool IsFramedJson(string t)
-        {
-            if (t.Length < 2) return false;
-            char first = t[0], last = t[t.Length - 1];
-            if (!((first == '{' && last == '}') || (first == '[' && last == ']') || (first == '"' && last == '"'))) return false;
-            return TryJsonParse(t, out _);
-        }
-
-        /// <summary>
-        /// SL (llJson2List, https://wiki.secondlife.com/wiki/LlJson2List): a single value gives a one-item list; an
-        /// object gives a strided list in which each key is followed by its value; nested objects and arrays come back
-        /// as JSON strings. true, false and null give JSON_TRUE, JSON_FALSE and JSON_NULL. Text that is not JSON comes
-        /// back as a one-item list of itself, as Halcyon (:15296-15305) and YEngine return it.
-        /// </summary>
-        public LSLList llJson2List(string src)
-        {
-            if (string.IsNullOrEmpty(src)) return new LSLList();
-            if (!TryJsonParse(src, out var root)) return new LSLList(new object[] { StripBom(src) });
-            var result = new System.Collections.Generic.List<object>();
-            if (root.ValueKind == System.Text.Json.JsonValueKind.Array)
-            {
-                foreach (var el in root.EnumerateArray())
-                    result.Add(JsonElementToLSL(el));
-            }
-            else if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
-            {
-                foreach (var prop in root.EnumerateObject())
-                {
-                    result.Add(prop.Name);
-                    result.Add(JsonElementToLSL(prop.Value));
-                }
-            }
-            else result.Add(JsonElementToLSL(root));
-            return new LSLList(result.ToArray());
-        }
-
-        private static object JsonElementToLSL(System.Text.Json.JsonElement el)
-        {
-            return el.ValueKind switch
-            {
-                System.Text.Json.JsonValueKind.Number =>
-                    el.TryGetInt32(out int i) ? (object)i : (object)el.GetSingle(),
-                System.Text.Json.JsonValueKind.String  => el.GetString() ?? string.Empty,
-                System.Text.Json.JsonValueKind.True    => JSON_TRUE,
-                System.Text.Json.JsonValueKind.False   => JSON_FALSE,
-                System.Text.Json.JsonValueKind.Null    => JSON_NULL,
-                _                                      => el.GetRawText()
-            };
-        }
         public Vector3 iwColorConvert(Vector3 input, int color1, int color2)
         {
             // Faithful port from Halcyon: 0=RGB, 1=HSL, 2=HSV
@@ -19377,12 +19084,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         private LSLList ParseString2List(string src, LSLList separators, LSLList spacers, bool keepNulls)
         {
             if (src == null) return new LSLList();
+            // Second Life only uses the separators and spacers that are strings.
+            bool Usable(object o) => !Results.SecondLife || o is string;
             var result = new System.Collections.Generic.List<object>();
             // Build combined list of delimiters (separators are consumed, spacers are kept)
             var seps = new System.Collections.Generic.List<string>();
             var spacs = new System.Collections.Generic.List<string>();
-            if (separators != null) foreach (var o in separators.Data) { var s = o?.ToString(); if (!string.IsNullOrEmpty(s)) seps.Add(s); }
-            if (spacers != null) foreach (var o in spacers.Data) { var s = o?.ToString(); if (!string.IsNullOrEmpty(s)) spacs.Add(s); }
+            if (separators != null) foreach (var o in separators.Data.Where(Usable)) { var s = o?.ToString(); if (!string.IsNullOrEmpty(s)) seps.Add(s); }
+            if (spacers != null) foreach (var o in spacers.Data.Where(Usable)) { var s = o?.ToString(); if (!string.IsNullOrEmpty(s)) spacs.Add(s); }
 
             int pos = 0;
             while (pos <= src.Length)
@@ -19420,6 +19129,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// the deferred call's sequenced return (SysReturn records it on the call's SyscallContext; CompleteSyscall
         /// posts it with the call's sequence number), and the dataserver event carries the same key.
         /// </summary>
+        /// <summary>
+        /// What a request for a notecard that is not there gives back: NULL_KEY, but in Second Life the key of a request that
+        /// is never answered.
+        /// </summary>
+        private string UnansweredQuery() => (Results.SecondLife ? UUID.Random() : UUID.Zero).ToString();
+
         private void ReturnQueryKey(UUID queryID) => m_ScriptEngine.SysReturn(m_itemID, queryID.ToString(), 0);
 
         private void PostDataserverEvent(UUID queryID, string data)
@@ -20010,11 +19725,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         public float llGetHealth(string id)
         {
+            float notHere = Results.SecondLife ? 0f : -1f;
             if (!UUID.TryParse(id, out UUID agentId))
-                return -1f;
+                return notHere;
             ScenePresence sp = World?.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent)
-                return -1f;
+                return notHere;
             return sp.Health;
         }
 
@@ -21323,6 +21039,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // ══════════════════════════════════════════════════════════════════════
 
         // ── 643: llHash ──
+        /// <summary>[LL-Functions] CorrectedResults and SecondLifeResults.</summary>
+        private ScriptResultSettings Results => m_ScriptEngine?.Results ?? ScriptResultSettings.Default;
+
         private bool SecondLifeHash => m_ScriptEngine != null && m_ScriptEngine.SecondLifeHash;
 
         public int llHash(string src)

@@ -68,12 +68,12 @@ namespace Phlox.ScriptEngine
         public static int CountByPattern(this LinksetData lsd, string pattern)
             => lsd.LinksetDataCountMatches(pattern);
 
-        public static string[] ListKeys(this LinksetData lsd, int start, int count)
-            => lsd.GetLinksetDataSubList(start, count);
+        public static string[] ListKeys(this LinksetData lsd, int start, int count, bool ordinal)
+            => lsd.GetLinksetDataSubList(start, count, ordinal);
 
         // Note: name matches Phlox's existing (typo'd) call site "ListKeysByPatttern".
-        public static string[] ListKeysByPatttern(this LinksetData lsd, string pattern, int start, int count)
-            => lsd.FindLinksetDataKeys(pattern, start, count);
+        public static string[] ListKeysByPatttern(this LinksetData lsd, string pattern, int start, int count, bool ordinal)
+            => lsd.FindLinksetDataKeys(pattern, start, count, ordinal);
 
         public static string[] RemoveByPattern(this LinksetData lsd, string pattern, string pass, out int notDeleted)
         {
