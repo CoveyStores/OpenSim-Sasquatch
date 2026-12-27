@@ -1083,6 +1083,15 @@ public partial class ScriptBaseClass
     public LSL_Integer llGetUnixTime()
     {
         return m_LSL_Functions.llGetUnixTime();
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetLocalTime()
+    {
+        return m_LSL_Functions.llGetLocalTime();
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetGroundTexture(LSL_Integer corner)
+    {
+        return m_LSL_Functions.llGetGroundTexture(corner);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2012,6 +2021,15 @@ public partial class ScriptBaseClass
     public LSL_Float llGetHealth(LSL_String key)
     {
         return m_LSL_Functions.llGetHealth(key);
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llSetHealth(LSL_String id, LSL_Float health)
+    {
+        m_LSL_Functions.llSetHealth(id, health);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Rotation llGetAgentRot()
+    {
+        return m_LSL_Functions.llGetAgentRot();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2149,6 +2167,10 @@ public partial class ScriptBaseClass
     public void llSetPayPrice(int price, LSL_List quick_pay_buttons)
     {
         m_LSL_Functions.llSetPayPrice(price, quick_pay_buttons);
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetPayPrice()
+    {
+        return m_LSL_Functions.llGetPayPrice();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2269,6 +2291,10 @@ public partial class ScriptBaseClass
     public void llSetVehicleFlags(int flags)
     {
         m_LSL_Functions.llSetVehicleFlags(flags);
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetVehicleFlags()
+    {
+        return m_LSL_Functions.llGetVehicleFlags();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

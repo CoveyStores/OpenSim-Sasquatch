@@ -5781,6 +5781,42 @@ public void llDetachFromAvatar()
         return detectedParams.Rezzer.ToString();   // gone since: a bullet dies on contact
     }
 
+    public void llSetHealth(LSL_String id, LSL_Float health)
+    {
+        // Math.Clamp does not sanitize NaN; a non-finite target must never
+        // reach ApplyDamage, where it would corrupt Health.
+        if (!float.IsFinite((float)health))
+            return;
+
+        if (!UUID.TryParse(id, out UUID agentId))
+            return;
+
+        ScenePresence presence = World.GetScenePresence(agentId);
+        if (presence is null || presence.IsChildAgent)
+            return;
+
+        if (!World.RegionInfo.RegionSettings.AllowDamage)
+            return;
+
+        // An absolute set is a damage of (current - target) through the one
+        // door; a heal is a negative amount. Invulnerable and god presences
+        // keep their health, as ApplyDamage rules.
+        presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId,
+            presence.Health - Math.Clamp((float)health, 0f, 100f), DamageEntry.TYPE_GENERIC, true);
+    }
+
+    public LSL_Rotation llGetAgentRot()
+    {
+        if (m_item.PermsGranter.IsZero())
+            return LSL_Rotation.Identity;
+
+        ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+        if (presence is null || presence.IsChildAgent)
+            return LSL_Rotation.Identity;
+
+        return new LSL_Rotation(presence.Rotation);
+    }
+
     public void llTeleportAgentHome(string agent)
     {
         if (UUID.TryParse(agent, out UUID agentId) && agentId.IsNotZero())
@@ -8938,6 +8974,15 @@ public void llDetachFromAvatar()
         {
             m_host.ParentGroup.RootPart.SetVehicleFlags(flags, false);
         }
+    }
+
+    public LSL_Integer llGetVehicleFlags()
+    {
+        if (m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
+            return 0;
+
+        SOPVehicle vehicle = m_host.ParentGroup.RootPart.VehicleParams;
+        return vehicle is null ? 0 : (int)vehicle.vd.m_flags;
     }
 
     public void llRemoveVehicleFlags(int flags)
@@ -14887,6 +14932,22 @@ public void llDetachFromAvatar()
         m_host.ParentGroup.HasGroupChanged = true;
     }
 
+    public LSL_List llGetPayPrice()
+    {
+        LSL_List result = new();
+        if (m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
+        {
+            for (int i = 0; i < 5; i++)
+                result.Add(new LSL_Integer(-1));
+            return result;
+        }
+
+        foreach (int price in m_host.ParentGroup.RootPart.PayPrice)
+            result.Add(new LSL_Integer(price));
+
+        return result;
+    }
+
     public LSL_Vector llGetCameraPos()
     {
         bool is_experience = CheckExperiencePermissions();
@@ -15387,6 +15448,24 @@ public void llDetachFromAvatar()
     public LSL_Integer llGetUnixTime()
     {
         return Util.UnixTimeSinceEpoch();
+    }
+
+    public LSL_Integer llGetLocalTime()
+    {
+        return Util.UnixTimeSinceEpoch() + (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalSeconds;
+    }
+
+    public LSL_String llGetGroundTexture(LSL_Integer corner)
+    {
+        OpenSim.Framework.RegionSettings settings = World.RegionInfo.RegionSettings;
+        UUID textureId = Math.Clamp(corner, 0, 3) switch
+        {
+            0 => settings.TerrainTexture1,
+            1 => settings.TerrainTexture2,
+            2 => settings.TerrainTexture3,
+            _ => settings.TerrainTexture4,
+        };
+        return textureId.ToString();
     }
 
     public LSL_Integer llGetParcelFlags(LSL_Vector pos)
