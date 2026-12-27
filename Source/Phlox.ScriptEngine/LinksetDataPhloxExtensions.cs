@@ -37,11 +37,12 @@ namespace Phlox.ScriptEngine
         public static string Get(this LinksetData lsd, string key, string pass = "")
             => lsd.ReadLinksetData(key, pass);
 
-        public static int AddOrUpdate(this LinksetData lsd, string key, string value, string pass = "")
+        public static int AddOrUpdate(this LinksetData lsd, string key, string value, string pass = "",
+            bool refuseOverLimit = false)
         {
             // native AddOrUpdateLinksetDataKey: 0=OK, 1=over limit, 2=value unchanged
             // (callers pre-check empty key), -1=wrong password.  Map to SL (see YEngine).
-            int ret = lsd.AddOrUpdateLinksetDataKey(key, value, pass);
+            int ret = lsd.AddOrUpdateLinksetDataKey(key, value, pass, refuseOverLimit);
             return ret switch
             {
                 0 => SL_OK,

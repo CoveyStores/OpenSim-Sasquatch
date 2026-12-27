@@ -124,7 +124,8 @@ public class LinksetData : ICloneable
     /// 1 if the data could not be added or updated due to memory
     /// 2 if the data is unchanged
     /// </returns>
-    public int AddOrUpdateLinksetDataKey(string key, string value, string pass)
+    /// <param name="refuseOverLimit">Refuse a write that does not fit, as Second Life does, and not only the one after it</param>
+    public int AddOrUpdateLinksetDataKey(string key, string value, string pass, bool refuseOverLimit = false)
     {
         lock (linksetDataLock)
         {
@@ -142,12 +143,19 @@ public class LinksetData : ICloneable
                 if (entry.Value == value)
                     return 2;
 
+                if (refuseOverLimit
+                        && BytesUsed - entry.GetCost(key) + new LinksetDataEntry(value, pass).GetCost(key) > LINKSETDATA_MAX)
+                    return 1;
+
                 // Subtract out the old entry
                 LinksetDataAccountingDelta(-entry.GetCost(key));
             }
 
             // Add New or Update handled here.
             var newEntry = new LinksetDataEntry(value, pass);
+            if (refuseOverLimit && BytesUsed + newEntry.GetCost(key) > LINKSETDATA_MAX)
+                return 1;
+
             Data[key] = newEntry;
 
             int cost = newEntry.GetCost(key);

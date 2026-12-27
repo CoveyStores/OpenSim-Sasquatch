@@ -1779,6 +1779,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (group is null || group.IsDeleted || group.inTransit)
             return 1.0f;
 
+        if (m_results.SecondLife)
+            return new LSL_Float(ScriptResults.MaxScaleFactor(group));
+
         return (LSL_Float)group.GetMaxGroupResizeScale();
     }
 
@@ -1788,6 +1791,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
         if (group is null || group.IsDeleted || group.inTransit)
             return 1.0f;
+
+        if (m_results.SecondLife)
+            return new LSL_Float(ScriptResults.MinScaleFactor(group));
 
         return (LSL_Float)group.GetMinGroupResizeScale();
     }
@@ -12666,8 +12672,8 @@ public void llDetachFromAvatar()
                     }
                     break;
 
-                // Second Life's main grid gives nothing for these three, whatever its wiki says.
-                case ScriptBaseClass.PRIM_CAST_SHADOWS or ScriptBaseClass.PRIM_PROJECTOR or ScriptBaseClass.PRIM_CLICK_ACTION
+                // Second Life's main grid gives nothing for these two, whatever its wiki says.
+                case ScriptBaseClass.PRIM_CAST_SHADOWS or ScriptBaseClass.PRIM_PROJECTOR
                         when m_results.SecondLife:
                     break;
 
@@ -21823,7 +21829,7 @@ public void llDetachFromAvatar()
             rootPrim.LinksetData = new LinksetData();
         }
 
-        int ret = rootPrim.LinksetData.AddOrUpdateLinksetDataKey(name, value, pass);
+        int ret = rootPrim.LinksetData.AddOrUpdateLinksetDataKey(name, value, pass, m_results.SecondLife);
 
         // The event does not give a protected value away to the other scripts of the object.
         LSL_String told = m_results.Corrected && !string.IsNullOrEmpty(pass) ? new LSL_String(string.Empty) : value;
@@ -22416,7 +22422,7 @@ public void llDetachFromAvatar()
     /// The PRIM_RENDER_MATERIAL and PRIM_GLTF_* reads of one face, or of every face for ALL_SIDES; nothing for a
     /// face that does not exist. A value that is not overridden reads as "", as SL documents.
     /// </summary>
-    private static void GetPrimGltf(SceneObjectPart part, int code, int face, ref LSL_List res)
+    private void GetPrimGltf(SceneObjectPart part, int code, int face, ref LSL_List res)
     {
         int nsides = GetNumberOfSides(part);
         if (face == ScriptBaseClass.ALL_SIDES)
@@ -22428,7 +22434,7 @@ public void llDetachFromAvatar()
             GetPrimGltfFace(part, code, face, ref res);
     }
 
-    private static void GetPrimGltfFace(SceneObjectPart part, int code, int face, ref LSL_List res)
+    private void GetPrimGltfFace(SceneObjectPart part, int code, int face, ref LSL_List res)
     {
         if (code == ScriptBaseClass.PRIM_RENDER_MATERIAL)
         {
@@ -22449,10 +22455,13 @@ public void llDetachFromAvatar()
             res.Add(GltfAssetAsSeen(part, texture.Value, AssetType.Texture));
 
         Vector2? scale = o.GetScale(slot);
-        res.Add(scale.HasValue ? (object)new LSL_Vector(scale.Value.X, scale.Value.Y, 0) : empty);
+        // Second Life gives an unset transform as its default, and the other unset values as "".
+        res.Add(scale.HasValue ? (object)new LSL_Vector(scale.Value.X, scale.Value.Y, 0)
+            : m_results.SecondLife ? new LSL_Vector(1, 1, 0) : (object)empty);
         Vector2? offset = o.GetOffset(slot);
-        res.Add(offset.HasValue ? (object)new LSL_Vector(offset.Value.X, offset.Value.Y, 0) : empty);
-        res.Add(GltfOut(o.GetRotation(slot)));
+        res.Add(offset.HasValue ? (object)new LSL_Vector(offset.Value.X, offset.Value.Y, 0)
+            : m_results.SecondLife ? new LSL_Vector(0, 0, 0) : (object)empty);
+        res.Add(GltfOut(o.GetRotation(slot) ?? (m_results.SecondLife ? 0f : null)));
 
         switch (code)
         {

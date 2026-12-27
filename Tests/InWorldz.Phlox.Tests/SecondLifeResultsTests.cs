@@ -78,18 +78,28 @@ public class SecondLifeResultsTests
         ("(string)llGetListLength(llGetParcelDetails(llGetPos(), [7, 9, 10, 11, 12]))", "5"),
 
         ("llList2CSV(llGetPrimitiveParams([PRIM_HEALTH]))", "40.000000"),
-        ("llGetObjectName()", "a?b?c ??"),
+        ("llGetObjectName()", "a?b?c ?????"),
         ("llGetObjectDesc()", "d?e"),
         ("(string)llGetColor(99)", "<1.00000, 1.00000, 1.00000>"),
         ("(string)llGetAlpha(99)", "1.000000"),
         ("llList2CSV(llGetPrimitiveParams([PRIM_POINT_LIGHT]))", "0, <0.000000, 0.000000, 0.000000>, 0.000000, 0.000000, 0.000000"),
-        ("llList2CSV(llGetPrimitiveParams([PRIM_CLICK_ACTION, PRIM_SIT_FLAGS]))", "2"),
+        ("llList2CSV(llGetPrimitiveParams([PRIM_CLICK_ACTION, PRIM_SIT_FLAGS]))", "0, 2"),
         ("(string)llGetListLength(llGetBoundingBox(NULL_KEY))", "0"),
         ("(string)llWorldPosToHUD(llGetPos())", "<0.00000, 0.00000, 0.00000>"),
         ("llGetLinkName(1)", "00000000-0000-0000-0000-000000000000"),
         ("(string)llGetLinkNumberOfSides(1)", "0"),
         ("(string)llScaleByFactor(0.0001)", "0"),
         ("(string)llScaleByFactor(1000.0)", "0"),
+        ("(string)llGetMaxScaleFactor() + \" \" + (string)llGetMinScaleFactor()", "128.000000 0.020000"),
+        ("llList2CSV(llGetPrimitiveParams([PRIM_GLTF_BASE_COLOR, 0]))",
+            ", <1.000000, 1.000000, 0.000000>, <0.000000, 0.000000, 0.000000>, 0.000000, , , , , "),
+        ("llList2CSV(llGetPrimitiveParams([PRIM_GLTF_NORMAL, 0]))",
+            ", <1.000000, 1.000000, 0.000000>, <0.000000, 0.000000, 0.000000>, 0.000000"),
+        ("(string)llRot2Fwd(<0.0, 0.0, 0.7071, 0.7071>)", "<0.00000, 1.00000, 0.00000>"),
+        ("(string)llRot2Left(<0.0, 0.0, 0.7071, 0.7071>) + (string)llRot2Up(<0.7071, 0.0, 0.0, 0.7071>)",
+            "<-1.00000, 0.00000, 0.00000><0.00000, -1.00000, 0.00000>"),
+        ("llList2CSV(llListSort([<3.0, 0.0, 0.0>, <1.0, 0.0, 0.0>], 1, TRUE))",
+            "<1.000000, 0.000000, 0.000000>, <3.000000, 0.000000, 0.000000>"),
 
         ("llLinksetDataReadProtected(\"open\", \"pass\")", ""),
         ("llLinksetDataReadProtected(\"_shut\", \"pass\")", "secret"),
@@ -97,6 +107,8 @@ public class SecondLifeResultsTests
         ("llList2CSV(llLinksetDataFindKeys(\"[\", 0, 0))", ""),
         ("(string)llLinksetDataCountFound(\"(\")", "0"),
         ("llList2CSV(llLinksetDataDeleteFound(\"*\", \"\"))", "0, 0"),
+        ("(string)llLinksetDataDelete(\"open\")", "0"),
+        ("(string)Fill()", "32 3072"),
         ("(string)(_handle2 > _handle1)", "1"),
         ("(string)_unset", ""),
     ];
@@ -108,13 +120,25 @@ integer _handle1;
 integer _handle2;
 key _unset;
 
+// 32 values of 4000 fit in 131072, and the next does not
+string Fill()
+{
+    llLinksetDataReset();
+    string text = ""0123456789"";
+    while (llStringLength(text) < 4000) text += text;
+    text = llGetSubString(text, 0, 3998);
+    integer wrote;
+    while (llLinksetDataWrite(llChar(65 + wrote), text) == 0) ++wrote;
+    return (string)wrote + "" "" + (string)llLinksetDataAvailable();
+}
+
 default
 {
     state_entry()
     {
         llSetObjectName(""a|b\nc \u00e9\u20ac"");
         llSetObjectDesc(""d|e"");
-        llSetPrimitiveParams([PRIM_HEALTH, 40.0]);
+        llSetPrimitiveParams([PRIM_HEALTH, 40.0, PRIM_SIZE, <0.5, 0.5, 0.5>]);
         llLinksetDataWrite(""open"", ""o"");
         llLinksetDataWrite(""K"", ""k"");
         llLinksetDataWriteProtected(""_shut"", ""secret"", ""pass"");

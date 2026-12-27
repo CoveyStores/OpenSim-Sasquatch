@@ -232,6 +232,27 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
             }
         }
 
+        /// <summary>A script answers its URL with llHTTPResponse, which has a status and a body and no location.</summary>
+        [Fact]
+        public async Task Answer_Of301WithoutALocation_KeepsItsBody()
+        {
+            PollServiceEventArgs args = new(null, "/script-301",
+                (_, _) => true,
+                (_, _) => new Hashtable
+                {
+                    ["int_response_code"] = 301, ["content_type"] = "text/plain", ["str_response_string"] = "body of 301",
+                },
+                (_, _) => new Hashtable { ["int_response_code"] = 502 },
+                null, UUID.Random(), 15000);
+            m_server.AddPollServiceHTTPHandler(args);
+
+            using HttpResponseMessage response = await Poll("/script-301");
+
+            Assert.Equal(HttpStatusCode.MovedPermanently, response.StatusCode);
+            Assert.Equal("body of 301", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.Null(response.Headers.Location);
+        }
+
         [Fact]
         public async Task Signal_ArrivingWhileThePollIsBeingChecked_IsNotLost()
         {

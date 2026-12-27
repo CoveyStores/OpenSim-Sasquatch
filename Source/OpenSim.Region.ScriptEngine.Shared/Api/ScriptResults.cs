@@ -296,24 +296,37 @@ public static class ScriptResults
 
     /// <summary>
     /// An object's name (63 characters) or description (127) as Second Life keeps it: "|", control characters and all that
-    /// is not ASCII become "?".
+    /// is not ASCII become "?", one for each byte of the character's UTF-8 form.
     /// </summary>
     public static string ObjectText(string text, int length)
     {
         StringBuilder kept = new();
         foreach (Rune c in (text ?? string.Empty).EnumerateRunes())
         {
-            if (kept.Length == length)
+            if (c.Value is >= ' ' and <= '~' and not '|')
+                kept.Append((char)c.Value);
+            else
+                kept.Append('?', c.Utf8SequenceLength);
+            if (kept.Length >= length)
                 break;
-            kept.Append(c.Value is >= ' ' and <= '~' and not '|' ? (char)c.Value : '?');
         }
-        return kept.ToString();
+        return kept.Length > length ? kept.ToString(0, length) : kept.ToString();
     }
 
     /// <summary>
     /// A colour that goes to the viewers as three bytes, as Second Life gives it back: PRIM_POINT_LIGHT's 0.5 is 0.501961.
     /// </summary>
     public static float ColorByte(float value) => MathF.Floor(Math.Clamp(value, 0f, 1f) * 255f + 0.5f) / 255f;
+
+    /// <summary>
+    /// The largest and smallest factors an object can be scaled by in Second Life, where a prim's sides are 0.01 to 64 m
+    /// whatever the region allows.
+    /// </summary>
+    public static float MaxScaleFactor(SceneObjectGroup group) =>
+        group.Parts.Min(p => 64f / Math.Max(p.Scale.X, Math.Max(p.Scale.Y, p.Scale.Z)));
+
+    public static float MinScaleFactor(SceneObjectGroup group) =>
+        group.Parts.Max(p => 0.01f / Math.Min(p.Scale.X, Math.Min(p.Scale.Y, p.Scale.Z)));
 
     /// <summary>PRIM_MEDIA_WIDTH_PIXELS and _HEIGHT_PIXELS: more than this is an error in Second Life.</summary>
     public const int MaxMediaPixels = 2048;

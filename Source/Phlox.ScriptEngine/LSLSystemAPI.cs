@@ -1440,20 +1440,47 @@ namespace Phlox.ScriptEngine
             }
         }
 
+        // The three below take a script's rounded rotation, such as <0, 0, 0.7071, 0.7071>, as the unit one it stands for: Second
+        // Life and YEngine give <0, 1, 0> for its forward vector, and the plain product gave <0.00002, 1, 0>.
+
         public Vector3 llRot2Fwd(Quaternion r)
         {
+            if (Results.Corrected && r.LengthSquared() > 0f)
+            {
+                double m = (double)r.X * r.X + (double)r.Y * r.Y + (double)r.Z * r.Z + (double)r.W * r.W;
+                return new Vector3(
+                    (float)(((double)r.X * r.X - (double)r.Y * r.Y - (double)r.Z * r.Z + (double)r.W * r.W) / m),
+                    (float)(2 * ((double)r.X * r.Y + (double)r.Z * r.W) / m),
+                    (float)(2 * ((double)r.X * r.Z - (double)r.Y * r.W) / m));
+            }
             Vector3 direction = new Vector3(1f,0f,0f) * r;
             return Vector3.Normalize(in direction);
         }
 
         public Vector3 llRot2Left(Quaternion r)
         {
+            if (Results.Corrected && r.LengthSquared() > 0f)
+            {
+                double m = (double)r.X * r.X + (double)r.Y * r.Y + (double)r.Z * r.Z + (double)r.W * r.W;
+                return new Vector3(
+                    (float)(2 * ((double)r.X * r.Y - (double)r.Z * r.W) / m),
+                    (float)((-(double)r.X * r.X + (double)r.Y * r.Y - (double)r.Z * r.Z + (double)r.W * r.W) / m),
+                    (float)(2 * ((double)r.X * r.W + (double)r.Y * r.Z) / m));
+            }
             Vector3 direction = new Vector3(0f,1f,0f) * r;
             return Vector3.Normalize(in direction);
         }
 
         public Vector3 llRot2Up(Quaternion r)
         {
+            if (Results.Corrected && r.LengthSquared() > 0f)
+            {
+                double m = (double)r.X * r.X + (double)r.Y * r.Y + (double)r.Z * r.Z + (double)r.W * r.W;
+                return new Vector3(
+                    (float)(2 * ((double)r.X * r.Z + (double)r.Y * r.W) / m),
+                    (float)(2 * (-(double)r.X * r.W + (double)r.Y * r.Z) / m),
+                    (float)((-(double)r.X * r.X - (double)r.Y * r.Y + (double)r.Z * r.Z + (double)r.W * r.W) / m));
+            }
             Vector3 direction = new Vector3(0f,0f,1f) * r;
             return Vector3.Normalize(in direction);
         }
@@ -9198,8 +9225,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
                     }
 
-                    // Second Life's main grid gives nothing for these three, whatever its wiki says.
-                    case PRIM_CAST_SHADOWS or PRIM_PROJECTOR or PRIM_CLICK_ACTION when Results.SecondLife:
+                    // Second Life's main grid gives nothing for these two, whatever its wiki says.
+                    case PRIM_CAST_SHADOWS or PRIM_PROJECTOR when Results.SecondLife:
                         break;
 
                     case PRIM_CAST_SHADOWS:
@@ -16216,14 +16243,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             {
                 int i => new LSL_Types.LSLInteger(i),
                 float f => new LSL_Types.LSLFloat(f),
-                string s => (object)new LSL_Types.LSLString(s),
+                string s => new LSL_Types.LSLString(s),
+                Vector3 v => (object)new LSL_Types.Vector3(v.X, v.Y, v.Z),   // vectors sort by their length
                 _ => o,
             }).ToArray());
             return typed.Sort(stride, ascending != 0).Data.Select(o => o switch
             {
                 LSL_Types.LSLInteger i => i.value,
                 LSL_Types.LSLFloat f => (float)f.value,
-                LSL_Types.LSLString s => (object)s.m_string,
+                LSL_Types.LSLString s => s.m_string,
+                LSL_Types.Vector3 v => (object)new Vector3((float)v.x, (float)v.y, (float)v.z),
                 _ => o,
             }).ToArray();
         }
@@ -17264,7 +17293,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (m_host?.ParentGroup == null) return LINKSETDATA_EMEMORY;
             m_host.ParentGroup.LinksetData ??= new LinksetData();
-            int ret = m_host.ParentGroup.LinksetData.AddOrUpdate(name, value);
+            int ret = m_host.ParentGroup.LinksetData.AddOrUpdate(name, value, refuseOverLimit: Results.SecondLife);
             if (ret == 0)
             {
                 PostLinksetData(LINKSETDATA_UPDATE, name, value);
@@ -17293,7 +17322,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (m_host?.ParentGroup == null) return LINKSETDATA_EMEMORY;
             m_host.ParentGroup.LinksetData ??= new LinksetData();
-            int ret = m_host.ParentGroup.LinksetData.AddOrUpdate(name, value, pass);
+            int ret = m_host.ParentGroup.LinksetData.AddOrUpdate(name, value, pass, Results.SecondLife);
             if (ret == 0)
             {
                 PostLinksetData(LINKSETDATA_UPDATE, name, string.Empty);
@@ -19635,10 +19664,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             else
                 result.Add(ConditionalMaterialNameOrUUID(part, texture.Value.ToString()));
             Vector2? scale = o.GetScale(slot);
-            result.Add(scale.HasValue ? new Vector3(scale.Value.X, scale.Value.Y, 0f) : string.Empty);
+            // Second Life gives an unset transform as its default, and the other unset values as "".
+            result.Add(scale.HasValue ? new Vector3(scale.Value.X, scale.Value.Y, 0f)
+                : Results.SecondLife ? new Vector3(1f, 1f, 0f) : string.Empty);
             Vector2? offset = o.GetOffset(slot);
-            result.Add(offset.HasValue ? new Vector3(offset.Value.X, offset.Value.Y, 0f) : string.Empty);
-            result.Add(GltfOut(o.GetRotation(slot)));
+            result.Add(offset.HasValue ? new Vector3(offset.Value.X, offset.Value.Y, 0f)
+                : Results.SecondLife ? Vector3.Zero : string.Empty);
+            result.Add(GltfOut(o.GetRotation(slot) ?? (Results.SecondLife ? 0f : null)));
 
             switch (code)
             {
