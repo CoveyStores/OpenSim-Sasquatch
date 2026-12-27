@@ -44,6 +44,8 @@ namespace Phlox.ScriptEngine
         bool LaterObjectDetails => true;
         /// <summary>[LL-Functions] CorrectedResults and SecondLifeResults, for every function they change.</summary>
         OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings Results => OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings.Default;
+        /// <summary>[LL-Functions] SecondLifeHmac: llHMAC takes (private_key, message) as Second Life does.</summary>
+        bool SecondLifeHmac => false;
         float MinTimerInterval { get; }
 
         // Halcyon's anti-abuse slowdowns, each on or off.

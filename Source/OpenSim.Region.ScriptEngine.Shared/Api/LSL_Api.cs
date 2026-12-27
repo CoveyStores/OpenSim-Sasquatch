@@ -202,6 +202,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
     /// <summary>[LL-Functions] CorrectedResults and SecondLifeResults.</summary>
     protected ScriptResultSettings m_results = ScriptResultSettings.Default;
     private int m_maxListensPerScript = 65;
+    protected bool m_secondLifeHmac = false;
     protected ISoundModule m_SoundModule = null;
 
     protected float m_avatarHeightCorrection = 0.2f;
@@ -573,6 +574,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
                 m_restrictEmail = lslConfig.GetBoolean("RestrictEmail", m_restrictEmail);
                 m_sameGroupNullKey = lslConfig.GetBoolean("SameGroupNullKey", m_sameGroupNullKey);
                 m_accountLevelAvatarsOnly = lslConfig.GetBoolean("AccountLevelAvatarsOnly", m_accountLevelAvatarsOnly);
+                m_secondLifeHmac = lslConfig.GetBoolean("SecondLifeHmac", m_secondLifeHmac);
                 m_avatarHeightCorrection = lslConfig.GetFloat("AvatarHeightCorrection", m_avatarHeightCorrection);
                 m_useSimpleBoxesInGetBoundingBox = lslConfig.GetBoolean("UseSimpleBoxesInGetBoundingBox", m_useSimpleBoxesInGetBoundingBox);
                 m_addStatsInGetBoundingBox = lslConfig.GetBoolean("AddStatsInGetBoundingBox", m_addStatsInGetBoundingBox);
@@ -23176,7 +23178,7 @@ public void llDetachFromAvatar()
         return new(at > 0 ? 1 : -1, left, up);
     }
 
-    static string HMAC_SHA224(string key, string message)
+    static byte[] HMAC_SHA224(string key, string message)
     {
         const int blockSize = 64;
         byte[] keyBytes = Encoding.UTF8.GetBytes(key);
@@ -23185,7 +23187,7 @@ public void llDetachFromAvatar()
         {
             using (SHA224 sha224 = SHA224.Create())
             {
-                byte[] hashedBytes = sha224.ComputeHash(keyBytes);
+                keyBytes = sha224.ComputeHash(keyBytes);
             }
         }
 
@@ -23224,9 +23226,14 @@ public void llDetachFromAvatar()
 
         using (SHA224 sha224 = SHA224.Create())
         {
-            return Util.bytesToLowcaseHexString(sha224.ComputeHash(outer));
+            return sha224.ComputeHash(outer);
         }
     }
+
+    // Second Life returns llHMAC Base64-encoded (wiki llHMAC). YEngine has always returned lowercase hex, and
+    // OpenSim content relies on that, so the Second Life encoding is opt-in: [LL-Functions] SecondLifeHmac.
+    private string EncodeHmac(byte[] hash)
+        => m_secondLifeHmac ? Convert.ToBase64String(hash) : Util.bytesToLowcaseHexString(hash);
 
     public LSL_String llHMAC(LSL_String private_key, LSL_String message, LSL_String algo)
     {
@@ -23245,7 +23252,7 @@ public void llDetachFromAvatar()
                     hasher = new HMACSHA1(Encoding.UTF8.GetBytes(private_key));
                     break;
                 case "sha224":
-                    return HMAC_SHA224(private_key, message);
+                    return new LSL_String(EncodeHmac(HMAC_SHA224(private_key, message)));
 
                 case "sha256":
                     hasher = new HMACSHA256(Encoding.UTF8.GetBytes(private_key));
@@ -23273,7 +23280,7 @@ public void llDetachFromAvatar()
             {
                 hasher.Dispose();
             }
-            return new LSL_String(Util.bytesToLowcaseHexString(hashBytes));
+            return new LSL_String(EncodeHmac(hashBytes));
         }
         catch { }
         return new LSL_String();
