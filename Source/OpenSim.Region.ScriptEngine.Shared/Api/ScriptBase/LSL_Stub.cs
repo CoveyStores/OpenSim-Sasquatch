@@ -710,6 +710,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetLinkNumberOfSides(LSL_Integer link)
+    {
+        return m_LSL_Functions.llGetLinkNumberOfSides(link);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llGetListEntryType(LSL_List src, int index)
     {
         return m_LSL_Functions.llGetListEntryType(src, index);
@@ -3300,8 +3306,4 @@ public partial class ScriptBaseClass
     {
         return m_LSL_Functions.llGetClosestNavPoint(point, options);
     }
-
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
 }
