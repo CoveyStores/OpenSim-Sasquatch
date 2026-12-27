@@ -35,7 +35,7 @@ public static class SecondLifeErrors
     public const string NoCharacter = "You must call llCreateCharacter before llNavigateTo.";
 
     public const string NothingToGive = "Unable to give inventory list: No items passed filter";
-    public const string RootShapeNone = "Root prim may not be set to shape type none.";
+    public const string RootShapeNone = "ERROR: Root prim may not be set to shape type none.";
     public const string KeyframeTimeMissing = "Expected delta time in keyframe list.";
     public const string KeyframeTimeShort = "Delta times must be >0.1s";
     public const string KeyframeData = "LSL_KFM_DATA parameter, if present, must include either LSL_KFM_ROTATION or LSL_KFM_TRANSLATION";
