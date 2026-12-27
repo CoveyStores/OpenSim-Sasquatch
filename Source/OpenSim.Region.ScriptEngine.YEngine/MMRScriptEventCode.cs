@@ -91,7 +91,8 @@ public enum ScriptEventCode: int
     on_damage = 44,
     final_damage = 45,
     on_death = 46,
+    game_control = 47,
 
     // marks highest numbered event
-    Size = 47
+    Size = 48
 }

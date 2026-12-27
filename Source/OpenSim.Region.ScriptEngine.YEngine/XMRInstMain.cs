@@ -248,6 +248,7 @@ public partial class XMRInstance: XMRInstAbstract, IDisposable
         {"on_damage", ScriptEventCode.on_damage},
         {"final_damage", ScriptEventCode.final_damage},
         {"on_death", ScriptEventCode.on_death},
+        {"game_control", ScriptEventCode.game_control},
     };
 
     private string BuildGlobalsSignature()

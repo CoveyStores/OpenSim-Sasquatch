@@ -78,4 +78,5 @@ public interface IEventHandlers
     void on_damage(int num_detected);
     void final_damage(int num_detected);
     void on_death();
+    void game_control(LSL_Key id, LSL_Integer button_levels, LSL_List axes);
 }

@@ -25,8 +25,8 @@ using Xunit;
 namespace InWorldz.Phlox.Tests;
 
 /// <summary>
-/// SL's own constant table (secondlife/lsl-definitions @ 10741b9, dumped into
-/// Fixtures/sl-constants-10741b9.txt) is the reference: the compiler's table must carry every public
+/// SL's own constant table (secondlife/lsl-definitions @ 680dd39, dumped into
+/// Fixtures/sl-constants-680dd39.txt) is the reference: the compiler's table must carry every public
 /// SL constant with SL's value, the implementation must not keep private copies that disagree, and
 /// each family that did disagree is pinned by one behaviour test using the fixture's value.
 /// </summary>
@@ -42,7 +42,7 @@ public class SlConstantsTests
         Path.GetDirectoryName(typeof(SlConstantsTests).Assembly.Location)!, "..", "..", ".."));
 
     internal static readonly System.Lazy<Dictionary<string, SlConstant>> Fixture = new(() =>
-        File.ReadAllLines(Path.Combine(ProjectDir, "Fixtures", "sl-constants-10741b9.txt"))
+        File.ReadAllLines(Path.Combine(ProjectDir, "Fixtures", "sl-constants-680dd39.txt"))
             .Where(l => l.Length > 0 && !l.StartsWith("#"))
             .Select(l => l.Split('\t'))
             .ToDictionary(p => p[0], p => new SlConstant(p[0], p[1], p[2], p.Length > 3 && p[3] == "private")));
