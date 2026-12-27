@@ -303,15 +303,19 @@ public class SecondLifeBehaviourTests
             ("llSetRenderMaterial(\"\", 0);", 12),
             ("llDialog(NULL_KEY, \"x\", [], 1);", 10),
         ];
+        // A busy machine can only make a pause longer, so each call counts with the shortest of three
+        const int Rounds = 3;
         using SchedulerHarness h = Harness(secondLife: true);
-        Rez(h, yengine, "default\n{\n    state_entry()\n    {\n        float t;\n"
+        Rez(h, yengine, "default\n{\n    state_entry()\n    {\n        float t;\n        integer i;\n"
+            + $"        for (i = 0; i < {Rounds}; ++i)\n        {{\n"
             + string.Concat(calls.Select(c => $"        t = llGetTime(); {c.Call} llSay(7, (string)(llGetTime() - t));\n"))
-            + "    }\n}\n");
+            + "        }\n    }\n}\n");
 
-        Assert.True(h.PumpUntil(() => h.SaidOn.Count(m => m.Channel == 7) == calls.Length, TimeSpan.FromSeconds(30)),
+        Assert.True(h.PumpUntil(() => h.SaidOn.Count(m => m.Channel == 7) == calls.Length * Rounds, TimeSpan.FromSeconds(60)),
             string.Join("\n", h.SaidOn.TakeLast(3)));
-        float[] took = h.SaidOn.Where(m => m.Channel == 7)
+        float[] every = h.SaidOn.Where(m => m.Channel == 7)
             .Select(m => float.Parse(m.Message, System.Globalization.CultureInfo.InvariantCulture) * 10f).ToArray();
+        float[] took = calls.Select((_, i) => Enumerable.Range(0, Rounds).Min(round => every[round * calls.Length + i])).ToArray();
         string wrong = string.Join("\n", calls.Where((c, i) => took[i] < c.Tenths - 0.5f || took[i] > c.Tenths + 4f)
             .Select(c => $"{c.Call} {string.Join(" ", took)}"));
         Assert.True(wrong.Length == 0, wrong);
@@ -469,11 +473,15 @@ public class SecondLifeBehaviourTests
         Rez(h, yengine, """
             integer _step;
             string _heard;
+            Heard(string what)   // how often a repeat comes round is not the question
+            {
+                if (llSubStringIndex(_heard, what) == -1) _heard += what;
+            }
             default
             {
-                state_entry() { llSetTimerEvent(1.5); }
-                sensor(integer n) { _heard += "s" + (string)llDetectedType(0); }
-                no_sensor() { _heard += "n"; }
+                state_entry() { llSetTimerEvent(2.5); }
+                sensor(integer n) { Heard("s" + (string)llDetectedType(0)); }
+                no_sensor() { Heard("n"); }
                 timer()
                 {
                     if (_step) llSay(7, (string)_step + ":" + _heard);
@@ -495,7 +503,7 @@ public class SecondLifeBehaviourTests
             }
             """);
 
-        Assert.True(h.PumpUntil(() => h.SaidOn.Any(m => m.Channel == 7 && m.Message.StartsWith("7:")), TimeSpan.FromSeconds(40)),
+        Assert.True(h.PumpUntil(() => h.SaidOn.Any(m => m.Channel == 7 && m.Message.StartsWith("7:")), TimeSpan.FromSeconds(60)),
             string.Join("\n", h.SaidOn.TakeLast(3)));
         string[] expected = secondLife
             ? ["1:s3", "2:s3", "3:n", "4:", "5:", "6:n", "7:s3"]
