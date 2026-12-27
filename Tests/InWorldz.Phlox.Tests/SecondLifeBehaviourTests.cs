@@ -452,6 +452,57 @@ public class SecondLifeBehaviourTests
         Assert.Equal(["no_sensor", "end"], h.SaidOn.Where(m => m.Channel == 7).Select(m => m.Message).Take(2));
     }
 
+    /// <summary>
+    /// An arc of 0 or less looks everywhere, a small one does not; an avatar that stands still is AGENT | ACTIVE; a repeat
+    /// for nothing is silent, and an llSensor ends a repeat. Without the setting the engines keep their own answers.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void Sensors_ArcTypeAndRepeat_AreSecondLifesOnlyWithTheSetting(bool yengine, bool secondLife)
+    {
+        using SchedulerHarness h = Harness(secondLife);
+        SceneHelpers.AddScenePresence(h.Scene, h.Prim.OwnerID).AbsolutePosition =
+            h.Prim.AbsolutePosition - new Vector3(3.0f, 0.0f, 0.0f);   // behind the prim
+        Rez(h, yengine, """
+            integer _step;
+            string _heard;
+            default
+            {
+                state_entry() { llSetTimerEvent(1.5); }
+                sensor(integer n) { _heard += "s" + (string)llDetectedType(0); }
+                no_sensor() { _heard += "n"; }
+                timer()
+                {
+                    if (_step) llSay(7, (string)_step + ":" + _heard);
+                    _heard = "";
+                    ++_step;
+                    if (_step == 1) llSensor("", llGetOwner(), AGENT, 20.0, 0.0);
+                    else if (_step == 2) llSensor("", llGetOwner(), AGENT, 20.0, -1.0);
+                    else if (_step == 3) llSensor("", llGetOwner(), AGENT, 20.0, 0.01);
+                    else if (_step == 4) llSensorRepeat("", "", 0, 20.0, PI, 1.0);
+                    else if (_step == 5) llSensorRepeat("", "", AGENT, 0.0, PI, 1.0);
+                    else if (_step == 6)
+                    {
+                        llSensorRepeat("", llGetOwner(), AGENT, 20.0, PI, 1.0);
+                        llSensor("no such name", "", AGENT, 20.0, PI);
+                    }
+                    else if (_step == 7) llSensorRepeat("", llGetOwner(), AGENT, 20.0, 0.0, 1.0);
+                    else llSetTimerEvent(0.0);
+                }
+            }
+            """);
+
+        Assert.True(h.PumpUntil(() => h.SaidOn.Any(m => m.Channel == 7 && m.Message.StartsWith("7:")), TimeSpan.FromSeconds(40)),
+            string.Join("\n", h.SaidOn.TakeLast(3)));
+        string[] expected = secondLife
+            ? ["1:s3", "2:s3", "3:n", "4:", "5:", "6:n", "7:s3"]
+            : ["1:n", "2:n", "3:n", "4:n", "5:n", "6:ns1", "7:n"];
+        Assert.Equal(expected, h.SaidOn.Where(m => m.Channel == 7).Select(m => m.Message));
+    }
+
     /// <summary>Two questions open at once each bring their answer, and another script's answer is not this script's.</summary>
     [Fact]
     public void PermissionQuestions_AskedTogetherOnYEngine_AreEachAnswered()

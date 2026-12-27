@@ -30,10 +30,22 @@ public static class ScriptRays
 public static class ScriptSensors
 {
     /// <summary>
-    /// An llSensor for no type or over no distance: Second Life gives it no answer at all, not even no_sensor. An arc of 0
-    /// is something else, it still finds what is there.
+    /// An llSensor or llSensorRepeat for no type or over no distance: Second Life gives it no answer at all, not even
+    /// no_sensor.
     /// </summary>
     public static bool FindsNothing(int type, double range) => type == 0 || range <= 0;
+
+    /// <summary>In Second Life an arc of 0 or less looks in every direction; the smallest one above 0 does limit it.</summary>
+    public static double Arc(double arc) => arc <= 0 ? Math.PI : arc;
+
+    /// <summary>
+    /// What llDetectedType says in a sensor event: Second Life calls an avatar that stands still AGENT | ACTIVE, one that
+    /// sits keeps what its seat does.
+    /// </summary>
+    public static void SetType(DetectParams detected)
+    {
+        if (detected.Type == C.AGENT) detected.Type |= C.ACTIVE;
+    }
 }
 
 /// <summary>

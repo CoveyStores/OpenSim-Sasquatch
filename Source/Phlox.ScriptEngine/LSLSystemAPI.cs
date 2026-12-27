@@ -5466,6 +5466,9 @@ namespace Phlox.ScriptEngine
             if (!IsOurs()) return;
             m_ScriptEngine.AsyncCommands?.SensorRepeatPlugin.SenseOnce(
                 m_localID, m_itemID, name, keyID, type, range, arc, m_host);
+            // It ended a repeat, which must not come back when the script's state is restored
+            if (Results.SecondLife && !ScriptSensors.FindsNothing(type, range))
+                m_thisScript.ScriptState.MiscAttributes.Remove((int)RuntimeState.MiscAttr.SensorRepeat);
         }
 
         public void llSensorRepeat(string name, string id, int type, float range, float arc, float rate)

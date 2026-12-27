@@ -115,6 +115,11 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
             UnSetSenseRepeaterEvents(m_localID, m_itemID);
             if (sec == 0)
                 return;
+            if (m_secondLife)
+            {
+                if (ScriptSensors.FindsNothing(type, range)) return;
+                arc = ScriptSensors.Arc(arc);
+            }
 
             SenseRepeatClass ts = new SenseRepeatClass();
             ts.localID   = m_localID;
@@ -187,7 +192,7 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
             ts.keyID     = keyID;
             ts.type      = type;
             ts.range     = range > maximumRange ? maximumRange : range;
-            ts.arc       = arc;
+            ts.arc       = m_secondLife ? ScriptSensors.Arc(arc) : arc;
             ts.host      = host;
 
             if (!m_secondLife)
@@ -197,10 +202,10 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
             }
 
             if (ScriptSensors.FindsNothing(type, range)) return;
-            // A script has one llSensor waiting: the next call takes the place of one not swept yet
+            // A script has one sensor: the next call takes the place of one not swept yet, and ends a repeat
             lock (SenseRepeatListLock)
             {
-                SenseRepeaters.RemoveAll(old => old.interval == 0 && old.itemID == m_itemID);
+                SenseRepeaters.RemoveAll(old => old.itemID == m_itemID);
                 SenseRepeaters.Add(ts);
             }
         }
@@ -242,6 +247,7 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
                                 : new DetectParams();
                             detect.Key = se.itemID;
                             detect.Populate(m_CmdManager.m_ScriptEngine.World);
+                            if (m_secondLife) ScriptSensors.SetType(detect);
                             detected.Add(detect);
                         }
                         catch
