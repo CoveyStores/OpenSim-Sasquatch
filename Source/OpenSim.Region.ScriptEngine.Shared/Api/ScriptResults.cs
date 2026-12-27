@@ -125,7 +125,8 @@ public static class ScriptResults
     }
 
     /// <summary>
-    /// Second Life's llUnescapeURL: a "%" that starts no escape is dropped with the two characters after it, bytes that are
+    /// Second Life's llUnescapeURL: a character of an escape that is not a hexadecimal digit counts as 0, so "%4z" is "@" and
+    /// "%zz" ends the text; an escape that the end of the text cuts short is dropped, bytes that are
     /// not UTF-8 become "?", and the text ends at %00.
     /// </summary>
     public static string UnescapeUrl(string text)
@@ -137,13 +138,26 @@ public static class ScriptResults
             if (i < text.Length && text[i] != '%')
                 continue;
             bytes.AddRange(Encoding.UTF8.GetBytes(text[plain..i]));
-            if (i + 2 < text.Length && char.IsAsciiHexDigit(text[i + 1]) && char.IsAsciiHexDigit(text[i + 2]))
-                bytes.Add(Convert.ToByte(text.Substring(i + 1, 2), 16));
+            if (i + 2 < text.Length)
+                bytes.Add((byte)(HexDigit(text[i + 1]) << 4 | HexDigit(text[i + 2])));
             i += 2;
             plain = Math.Min(i + 1, text.Length);
         }
-        return BytesToText(bytes.ToArray());
+
+        // Unlike llBase64ToString, which gives one "?" for a character cut short, this gives one for each of its bytes.
+        int end = bytes.IndexOf(0);
+        ReadOnlySpan<byte> left = bytes.ToArray().AsSpan(0, end < 0 ? bytes.Count : end);
+        StringBuilder read = new(left.Length);
+        while (!left.IsEmpty)
+        {
+            bool valid = Rune.DecodeFromUtf8(left, out Rune c, out int used) == System.Buffers.OperationStatus.Done;
+            read.Append(valid ? c.ToString() : "?");
+            left = left[(valid ? used : 1)..];
+        }
+        return read.ToString();
     }
+
+    private static int HexDigit(char c) => char.IsAsciiHexDigit(c) ? Convert.ToInt32(c.ToString(), 16) : 0;
 
     /// <summary>
     /// Second Life's llBase64ToString reads up to the first character that is not base64, with or without the "=" at the end.
@@ -183,6 +197,61 @@ public static class ScriptResults
     }
 
     // ---------------------------------------------------------------- lists
+
+    /// <summary>
+    /// llListSort and llListSortStrided as Second Life sorts: each stride against every later one, swapped when it is greater
+    /// going up, and when it is not greater going down. Items of two types are never greater or less, so a mixed list, and
+    /// strides that compare equal, come out in Second Life's order.
+    /// </summary>
+    /// <returns>The sorted copy, or null where the engines' own faster sort gives the same or the list is too long for this.</returns>
+    public static object[] SortAsSecondLife(object[] items, int stride, int index, bool ascending)
+    {
+        stride = Math.Max(stride, 1);
+        if (index < 0)
+            index += stride;
+        int count = items.Length / stride;
+        if (items.Length % stride != 0 || index < 0 || index >= stride || count > 4096)
+            return null;
+        (int Kind, double Number, string Text)[] keys = new (int, double, string)[count];
+        for (int i = 0; i < count; i++)
+            keys[i] = SortKey(items[i * stride + index]);
+        if (stride == 1 && keys.All(k => k.Kind == keys[0].Kind && k.Kind is >= 1 and <= 3))
+            return null;
+
+        int[] order = Enumerable.Range(0, count).ToArray();
+        for (int i = 0; i < count - 1; i++)
+        {
+            for (int j = i + 1; j < count; j++)
+            {
+                ref var a = ref keys[order[i]];
+                ref var b = ref keys[order[j]];
+                int compared = a.Kind != b.Kind ? 0 : a.Kind == 3 ? string.CompareOrdinal(a.Text, b.Text) : a.Number.CompareTo(b.Number);
+                if (compared > 0 == ascending)
+                    (order[i], order[j]) = (order[j], order[i]);
+            }
+        }
+
+        object[] sorted = new object[items.Length];
+        for (int i = 0; i < count; i++)
+            Array.Copy(items, order[i] * stride, sorted, i * stride, stride);
+        return sorted;
+    }
+
+    // Integers, floats and texts sort by their value, vectors by their length; rotations are all alike.
+    private static (int Kind, double Number, string Text) SortKey(object item) => item switch
+    {
+        int i => (1, i, null),
+        LSL_Types.LSLInteger i => (1, i.value, null),
+        float f => (2, f, null),
+        double f => (2, f, null),
+        LSL_Types.LSLFloat f => (2, f.value, null),
+        string s => (3, 0, s),
+        LSL_Types.LSLString s => (3, 0, s.m_string),
+        LSL_Types.key k => (3, 0, k.value),
+        OpenMetaverse.Vector3 v => (4, v.LengthSquared(), null),
+        LSL_Types.Vector3 v => (4, v.x * v.x + v.y * v.y + v.z * v.z, null),
+        _ => (5, 0, null),
+    };
 
     /// <summary>
     /// llCSV2List: a comma inside "&lt;...&gt;" belongs to its entry, and "" is one empty entry. Second Life drops only the
@@ -327,6 +396,17 @@ public static class ScriptResults
 
     public static float MinScaleFactor(SceneObjectGroup group) =>
         group.Parts.Max(p => 0.01f / Math.Min(p.Scale.X, Math.Min(p.Scale.Y, p.Scale.Z)));
+
+    /// <summary>The bits of a changed event that Second Life's scripts know: CHANGED_POSITION and the like are OpenSimulator's.</summary>
+    public static uint SecondLifeChanges(uint change) => change & ~(uint)(Changed.ANIMATION | Changed.POSITION | Changed.WEATHER);
+
+    /// <summary>
+    /// Second Life's main grid does not know these two in a getter, whatever its wiki says: it says so to the script and reads
+    /// no further.
+    /// </summary>
+    public static bool IsUnknownGetter(int rule) => rule is ScriptBase.ScriptBaseClass.PRIM_CAST_SHADOWS or ScriptBase.ScriptBaseClass.PRIM_PROJECTOR;
+
+    public static string UnknownGetterError(int index) => $"llGetPrimitiveParams error: Param {index} error, unknown parameter";
 
     /// <summary>PRIM_MEDIA_WIDTH_PIXELS and _HEIGHT_PIXELS: more than this is an error in Second Life.</summary>
     public const int MaxMediaPixels = 2048;

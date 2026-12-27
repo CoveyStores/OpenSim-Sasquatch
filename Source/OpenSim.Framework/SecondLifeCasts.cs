@@ -146,6 +146,10 @@ public static class SecondLifeCasts
         return true;
     }
 
+    /// <summary>Does a key hold as a condition? Only the text of a UUID other than NULL_KEY, in either case, does.</summary>
+    public static bool IsKey(string text) =>
+        text is { Length: 36 } && Guid.TryParseExact(text, "D", out Guid id) && id != Guid.Empty;
+
     private static bool Word(string text, int at, string word) =>
         string.Compare(text, at, word, 0, word.Length, StringComparison.OrdinalIgnoreCase) == 0;
 }

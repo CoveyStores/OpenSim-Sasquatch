@@ -182,6 +182,7 @@ public static class ScriptJson
     private class JObject : JNode
     {
         public List<KeyValuePair<string, JNode>> Members = new();
+        public readonly HashSet<string> SetByScript = new();
         public bool TryGet(string key, out JNode val)
         {
             foreach (var kv in Members)
@@ -191,6 +192,7 @@ public static class ScriptJson
         }
         public void Set(string key, JNode val)
         {
+            SetByScript.Add(key);
             for (int i = 0; i < Members.Count; i++)
                 if (Members[i].Key == key) { Members[i] = new(key, val); return; }
             Members.Add(new(key, val));
@@ -235,7 +237,8 @@ public static class ScriptJson
             for (int i = 0; i < obj.Members.Count; i++)
             {
                 if (i > 0) sb.Append(',');
-                sb.Append(JsonQuote(obj.Members[i].Key));
+                // Second Life escapes a "/" in what a script sets, and leaves the rest of the text alone.
+                sb.Append(JsonQuote(obj.Members[i].Key, sortKeys && obj.SetByScript.Contains(obj.Members[i].Key)));
                 sb.Append(':');
                 sb.Append(JsonNodeSerialize(obj.Members[i].Value, sortKeys));
             }
@@ -263,7 +266,7 @@ public static class ScriptJson
     /// framed JSON objects and arrays are parsed; a number is written bare only when it is a JSON number; anything
     /// else, quoted values included, is a JSON string.
     /// </summary>
-    private static JNode JsonValueToNode(string value, bool keepQuoted)
+    private static JNode JsonValueToNode(string value, bool secondLife)
     {
         if (value == null) return new JValue("null");
         if (value == JSON_TRUE || value == "true") return new JValue("true");
@@ -281,9 +284,9 @@ public static class ScriptJson
             }
             catch { /* fall through to string */ }
         }
-        if (keepQuoted && trimmed.StartsWith('"') && IsFramedJson(trimmed)) return new JValue(trimmed);
+        if (secondLife && trimmed.StartsWith('"') && IsFramedJson(trimmed)) return new JValue(trimmed);
         if (JsonNumber.IsMatch(trimmed)) return new JValue(trimmed);
-        return new JValue(JsonQuote(value));
+        return new JValue(JsonQuote(value, secondLife));
     }
 
     /// <summary>

@@ -364,6 +364,21 @@ public class HttpRequestCompletionTests : OpenSimTestCase
     }
 
     [Fact]
+    public void SecondLifeHttpOut_AServerThatTakesNoConnection_IsAnsweredAsSecondLifesProxyDoes()
+    {
+        System.Net.Sockets.TcpListener closed = new(System.Net.IPAddress.Loopback, 0);
+        closed.Start();
+        int port = ((System.Net.IPEndPoint)closed.LocalEndpoint).Port;
+        closed.Stop();
+        m_module.SecondLifeHttpOut = true;
+
+        IHttpServiceRequest done = Completed(m_module.StartHttpRequest(1, UUID.Random(), $"http://127.0.0.1:{port}/", [], [], ""));
+
+        Assert.Equal((502, 247), (done.Status, done.ResponseBody.Length));
+        Assert.Contains("<TITLE>Could Not Connect</TITLE>", done.ResponseBody);
+    }
+
+    [Fact]
     public void AnswerRefusedRequest_CompletesWithWhatItIsGiven()
     {
         UUID id = m_module.AnswerRefusedRequest(1, UUID.Random(), 471, "why");

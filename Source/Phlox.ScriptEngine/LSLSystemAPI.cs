@@ -2081,7 +2081,7 @@ namespace Phlox.ScriptEngine
             scale.X = Math.Max(0.01f, Math.Min(64f, scale.X));
             scale.Y = Math.Max(0.01f, Math.Min(64f, scale.Y));
             scale.Z = Math.Max(0.01f, Math.Min(64f, scale.Z));
-            m_host.Resize(scale);
+            if (!Results.SecondLife || scale != m_host.Scale) m_host.Resize(scale);   // the size it has is no change there
             PhySleep();
         }
         public int llScaleByFactor(float factor)
@@ -4217,9 +4217,10 @@ namespace Phlox.ScriptEngine
         /// CLICK_ACTION_NONE; Halcyon keeps PAY regardless. A child with no money event of its own counts the root's,
         /// since a payment on such a child reaches the root's money event (PhloxEngine.HandleObjectPaid).
         /// </summary>
-        private static void PrimSetClickAction(SceneObjectPart part, int action)
+        private void PrimSetClickAction(SceneObjectPart part, int action)
         {
-            if (action == CLICK_ACTION_PAY && !HasMoneyEvent(part) && !HasMoneyEvent(part.ParentGroup?.RootPart))
+            // Second Life gives CLICK_ACTION_PAY back whether or not the object can be paid.
+            if (!Results.SecondLife && action == CLICK_ACTION_PAY && !HasMoneyEvent(part) && !HasMoneyEvent(part.ParentGroup?.RootPart))
                 action = CLICK_ACTION_NONE;
             part.ClickAction = (byte)action;
             if (part.ParentGroup != null) part.ParentGroup.HasGroupChanged = true;
@@ -7475,7 +7476,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (!changed) return;
 
             part.Shape.TextureEntry = tex.GetBytes(9);
-            part.TriggerScriptChangedEvent(Changed.TEXTURE);
+            if (!Results.SecondLife) part.TriggerScriptChangedEvent(Changed.TEXTURE);
             part.ScheduleFullUpdate();
             part.ParentGroup.HasGroupChanged = true;
         }
@@ -8678,6 +8679,20 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 {
                     int len = data[r] is int rc ? 1 + PrimParamRules.GetValueCount(rc) : end - r;
                     if (r + len > end) len = end - r;
+                    if (Results.SecondLife && data[r] is int asked)
+                    {
+                        if (ScriptResults.IsUnknownGetter(asked))
+                        {
+                            ShoutError(ScriptResults.UnknownGetterError(r));
+                            return result;
+                        }
+                        // Second Life leaves the click action out unless it is the last rule.
+                        if (asked == PRIM_CLICK_ACTION && r + len < data.Length)
+                        {
+                            r += len;
+                            continue;
+                        }
+                    }
                     var one = new object[len];
                     Array.Copy(data, r, one, 0, len);
                     var oneRule = new LSLList(one);
@@ -9225,10 +9240,6 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
                     }
 
-                    // Second Life's main grid gives nothing for these two, whatever its wiki says.
-                    case PRIM_CAST_SHADOWS or PRIM_PROJECTOR when Results.SecondLife:
-                        break;
-
                     case PRIM_CAST_SHADOWS:
                         result.Add(0); // SL: it "will always return 0"; Halcyon has no rule
                         break;
@@ -9572,7 +9583,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         public void llSetColor(Vector3 color, int face)
         {
+            byte[] before = Results.SecondLife && HasFace(m_host, face) ? m_host.Shape.TextureEntry : null;
             SetColor(m_host, color, face);
+            // Second Life tells of the colour a prim already had too.
+            if (before != null && before.AsSpan().SequenceEqual(m_host.Shape.TextureEntry))
+                m_host.TriggerScriptChangedEvent(Changed.COLOR);
         }
 
         public Vector3 llGetColor(int face) =>
@@ -15068,7 +15083,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (backPressure) HttpQueuePressureSleep();
 
             SecondLifeHttpRequest secondLife = httpMod.SecondLifeHttpOut
-                ? SecondLifeHttpRequest.Read(url, Enumerable.Range(0, parameters.Length).Select(parameters.GetLSLStringItem).ToArray())
+                ? SecondLifeHttpRequest.Read(url, Enumerable.Range(0, parameters.Length).Select(parameters.GetLSLStringItem).ToArray(),
+                    i => parameters.Data[i] is int)
                 : null;
 
             if (!httpMod.CheckThrottle(m_localID, m_host.OwnerID, m_itemID))
@@ -15085,10 +15101,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (secondLife?.Refused is { } refused)
             {
-                if (secondLife.ExtendedError)
-                    return RefusedHttpRequest(httpMod, refused);
-                ShoutError("llHTTPRequest: " + refused.Message);
-                return UUID.Zero.ToString();
+                if (refused.Message != null)
+                    ShoutError(refused.Message);
+                return secondLife.AnswersRefusal ? RefusedHttpRequest(httpMod, refused) : UUID.Zero.ToString();
             }
 
             // The operator's outbound filter, where and as YEngine applies it (after the throttle, before the
@@ -16259,6 +16274,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
         public LSLList llListSort(LSLList src, int stride, int ascending)
         {
+            if (Results.SecondLife && src != null && ScriptResults.SortAsSecondLife(src.Data, stride, 0, ascending == 1) is { } sorted)
+                return new LSLList(sorted);
             if (Results.Corrected && src != null) return new LSLList(SortAsSharedApi(src.Data, stride, ascending));
             if (src == null || src.Length == 0) return new LSLList();
             if (stride < 1) stride = 1;
@@ -16436,6 +16453,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             // SL: sort strided list by the stride_index'th element in each stride
             if (src == null || src.Length == 0) return new LSLList();
+            if (Results.SecondLife && ScriptResults.SortAsSecondLife(src.Data, stride, stride_index, ascending == 1) is { } sorted)
+                return new LSLList(sorted);
             if (stride < 1) stride = 1;
             int len = src.Length;
             // If list length is not a multiple of stride, return unchanged

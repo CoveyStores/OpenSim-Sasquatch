@@ -434,6 +434,7 @@ namespace Phlox.ScriptEngine
         {
             if (!m_Enabled) return;
             m_Scene = scene;
+            if (Results.SecondLife) scene.ScriptTextureChangesAreTold = false;
             m_Scene.RegisterModuleInterface<IScriptModule>(this);
             m_Scene.StackModuleInterface<IScriptModule>(this);
             m_Scene.StackModuleInterface<IScriptSuspension>(new SuspensionQuery(this));
@@ -1247,6 +1248,8 @@ namespace Phlox.ScriptEngine
             // Delivers changed() events fired by OpenSim's own infrastructure:
             // CHANGED_LINK (sit/stand/link/unlink), CHANGED_SCALE, CHANGED_SHAPE, etc.
             // The localID is the specific part that changed — post only to that part's scripts.
+            if (Results.SecondLife && (change = OpenSim.Region.ScriptEngine.Shared.Api.ScriptResults.SecondLifeChanges(change)) == 0)
+                return;
             var parms = new EventParams("changed",
                 new object[] { (int)change },
                 s_emptyDetectParams);

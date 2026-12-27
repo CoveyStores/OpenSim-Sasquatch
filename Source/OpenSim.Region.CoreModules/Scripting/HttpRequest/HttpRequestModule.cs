@@ -117,7 +117,7 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     public bool SecondLifeHttpOut { get; set; }
 
     // The clients are shared by the simulator's regions, and so is this.
-    private static bool s_checkCertificateIssuer;
+    private static bool s_secondLifeHttpOut;
 
     public void Initialise(IConfigSource config)
     {
@@ -160,7 +160,7 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                 int maxThreads = 8;
                 IConfig httpConfig = config.Configs["ScriptsHttpRequestModule"];
                 int httpTimeout = SecondLifeHttpOut ? 60000 : 30000;
-                s_checkCertificateIssuer = SecondLifeHttpOut;
+                s_secondLifeHttpOut = SecondLifeHttpOut;
                 if (httpConfig is not null)
                 {
                     maxThreads = httpConfig.GetInt("MaxPoolThreads", maxThreads);
@@ -233,7 +233,7 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                     shh.SslOptions.CertificateRevocationCheckMode = X509RevocationMode.NoCheck;
                     shh.SslOptions.RemoteCertificateValidationCallback = (message, cert, chain, errors) =>
                     {
-                        if (!s_checkCertificateIssuer)
+                        if (!s_secondLifeHttpOut)
                             errors &= ~SslPolicyErrors.RemoteCertificateChainErrors;
                         return errors == SslPolicyErrors.None;
                     };
@@ -556,9 +556,23 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     /// <summary>
     /// The connect step of the shared clients: only to an address the current filter allows.
     /// </summary>
-    private static ValueTask<Stream> ConnectToAllowedAddress(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    private static async ValueTask<Stream> ConnectToAllowedAddress(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
-        return m_outboundUrlFilter.ConnectToAllowedAddress(context, cancellationToken);
+        if (!s_secondLifeHttpOut)
+            return await m_outboundUrlFilter.ConnectToAllowedAddress(context, cancellationToken);
+
+        // Second Life gives up on a server that does not take the connection well before its 60 s for an answer. It took about
+        // 40 s over two of them, one after the other; how long each had is not known.
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            return await m_outboundUrlFilter.ConnectToAllowedAddress(context, limit.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new SocketException((int)SocketError.TimedOut);
+        }
     }
 
     public void StopHttpRequest(uint localID, UUID m_itemID)
@@ -728,33 +742,29 @@ public class HttpRequestClass : IHttpServiceRequest
     // (https://wiki.secondlife.com/wiki/LlHTTPRequest).
     private bool m_redirectIsAnswer;
 
-    /// <summary>What Second Life's proxy answers for an http address whose host has no DNS entry.</summary>
-    private const string UnknownHostPage = """
-        <HTML>
-        <HEAD>
-        <TITLE>Unknown Host</TITLE>
-        </HEAD>
-
-        <BODY BGCOLOR="white" FGCOLOR="black">
-        <H1>Unknown Host</H1>
-        <HR>
-
-        <FONT FACE="Helvetica,Arial"><B>
-        Description: Unable to locate the server requested ---
-        the server does not have a DNS entry.  Perhaps there is a misspelling
-        in the server name, or the server no longer exists.  Double-check the
-        name and try again.
-        </B></FONT>
-        <HR>
-        </BODY>
-
-        """;
+    // What Second Life's proxy answers for an http address whose host has no DNS entry, and for one that nothing listens at.
+    private static readonly string s_unknownHostPage = SecondLifeHttpRequest.ProxyPage("Unknown Host",
+        "Unable to locate the server requested ---\nthe server does not have a DNS entry.  Perhaps there is a misspelling\n" +
+        "in the server name, or the server no longer exists.  Double-check the\nname and try again.");
+    private static readonly string s_couldNotConnectPage = SecondLifeHttpRequest.ProxyPage("Could Not Connect",
+        "Could not connect to the requested server host.");
 
     private static bool IsUnknownHost(Exception e)
     {
         for (; e is not null; e = e.InnerException)
         {
             if (e is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain })
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsRefusedConnection(Exception e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.HostUnreachable or
+                    SocketError.NetworkUnreachable or SocketError.TimedOut })
                 return true;
         }
         return false;
@@ -772,7 +782,12 @@ public class HttpRequestClass : IHttpServiceRequest
         if (http && IsUnknownHost(e))
         {
             Status = (int)HttpStatusCode.BadGateway;
-            ResponseBody = UnknownHostPage;
+            ResponseBody = s_unknownHostPage;
+        }
+        else if (http && IsRefusedConnection(e))
+        {
+            Status = (int)HttpStatusCode.BadGateway;
+            ResponseBody = s_couldNotConnectPage;
         }
         else if (!http)
             ResponseBody = string.Empty;

@@ -1858,7 +1858,11 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
             return;
 
-        m_host.SetFaceColorAlpha(face, color, null);
+        byte[] before = m_results.SecondLife && HasFace(part, face) ? part.Shape.TextureEntry : null;
+        part.SetFaceColorAlpha(face, color, null);
+        // Second Life tells of the colour a prim already had too.
+        if (before is not null && before.AsSpan().SequenceEqual(part.Shape.TextureEntry))
+            part.TriggerScriptChangedEvent(Changed.COLOR);
     }
 
     public void llSetContentType(LSL_Key reqid, LSL_Integer type)
@@ -6347,11 +6351,15 @@ public void llDetachFromAvatar()
 
     public LSL_List llListSort(LSL_List src, int stride, int ascending)
     {
+        if (m_results.SecondLife && ScriptResults.SortAsSecondLife(src.Data, stride, 0, ascending == 1) is { } sorted)
+            return new LSL_List(sorted);
         return src.Sort(stride, ascending == 1);
     }
 
     public LSL_List llListSortStrided(LSL_List src, int stride, int stride_index, int ascending)
     {
+        if (m_results.SecondLife && ScriptResults.SortAsSecondLife(src.Data, stride, stride_index, ascending == 1) is { } sorted)
+            return new LSL_List(sorted);
         return src.Sort(stride, stride_index, ascending == 1);
     }
 
@@ -11651,7 +11659,8 @@ public void llDetachFromAvatar()
             {
                 if (part.ParentGroup != null && !part.ParentGroup.IsDeleted)
                 {
-                    part.TriggerScriptChangedEvent(Changed.TEXTURE);
+                    if (!m_results.SecondLife)
+                        part.TriggerScriptChangedEvent(Changed.TEXTURE);
                     part.ScheduleFullUpdate();
                     part.ParentGroup.HasGroupChanged = true;
                 }
@@ -12317,6 +12326,11 @@ public void llDetachFromAvatar()
         {
             int code = rules.GetIntegerItem(idx++);
             int remain = rules.Length - idx;
+            if (m_results.SecondLife && ScriptResults.IsUnknownGetter(code))
+            {
+                ReportError(ScriptResults.UnknownGetterError(idx - 1));
+                return new LSL_List();
+            }
 
             switch (code)
             {
@@ -12672,11 +12686,6 @@ public void llDetachFromAvatar()
                     }
                     break;
 
-                // Second Life's main grid gives nothing for these two, whatever its wiki says.
-                case ScriptBaseClass.PRIM_CAST_SHADOWS or ScriptBaseClass.PRIM_PROJECTOR
-                        when m_results.SecondLife:
-                    break;
-
                 case ScriptBaseClass.PRIM_POINT_LIGHT:
                     shape = part.Shape;
                     if (m_results.SecondLife && !shape.LightEntry)   // no light: no colour or range either
@@ -12835,7 +12844,8 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_CLICK_ACTION:
-                    res.Add(new LSL_Integer(part.ClickAction));
+                    if (!m_results.SecondLife || remain == 0)   // Second Life leaves it out unless it is the last rule
+                        res.Add(new LSL_Integer(part.ClickAction));
                     break;
 
                 case ScriptBaseClass.PRIM_COLLISION_SOUND:
@@ -15372,7 +15382,8 @@ public void llDetachFromAvatar()
             return string.Empty;
 
         SecondLifeHttpRequest secondLife = httpScriptMod.SecondLifeHttpOut
-            ? SecondLifeHttpRequest.Read(url, Array.ConvertAll(parameters.Data, o => o.ToString())) : null;
+            ? SecondLifeHttpRequest.Read(url, Array.ConvertAll(parameters.Data, o => o.ToString()),
+                i => parameters.Data[i] is LSL_Integer or int) : null;
 
         if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID, m_item.ItemID))
         {
@@ -15385,10 +15396,9 @@ public void llDetachFromAvatar()
 
         if (secondLife?.Refused is { } refused)
         {
-            if (secondLife.ExtendedError)
-                return RefusedHttpRequest(httpScriptMod, refused);
-            ReportError("llHTTPRequest", refused.Message);
-            return ScriptBaseClass.NULL_KEY;
+            if (refused.Message is not null)
+                ReportError(refused.Message);
+            return secondLife.AnswersRefusal ? RefusedHttpRequest(httpScriptMod, refused) : ScriptBaseClass.NULL_KEY;
         }
 
         if(!Uri.TryCreate(url, UriKind.Absolute, out Uri m_checkuri))
@@ -16399,9 +16409,10 @@ public void llDetachFromAvatar()
     }
 
     /// <summary>Error without its pause, for a call the script is expected to make again.</summary>
-    private void ReportError(string command, string message)
+    private void ReportError(string command, string message) => ReportError(command + ": " + message);
+
+    private void ReportError(string text)
     {
-        string text = command + ": " + message;
         if (text.Length > 1023)
             text = text[..1023];
 

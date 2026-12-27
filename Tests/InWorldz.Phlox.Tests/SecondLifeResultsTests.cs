@@ -83,7 +83,9 @@ public class SecondLifeResultsTests
         ("(string)llGetColor(99)", "<1.00000, 1.00000, 1.00000>"),
         ("(string)llGetAlpha(99)", "1.000000"),
         ("llList2CSV(llGetPrimitiveParams([PRIM_POINT_LIGHT]))", "0, <0.000000, 0.000000, 0.000000>, 0.000000, 0.000000, 0.000000"),
-        ("llList2CSV(llGetPrimitiveParams([PRIM_CLICK_ACTION, PRIM_SIT_FLAGS]))", "0, 2"),
+        ("llList2CSV(llGetPrimitiveParams([PRIM_CLICK_ACTION, PRIM_SIT_FLAGS]))", "2"),
+        ("llList2CSV(llGetPrimitiveParams([PRIM_SIT_FLAGS, PRIM_CLICK_ACTION]))", "2, 3"),
+        ("(string)llGetListLength(llGetPrimitiveParams([PRIM_CAST_SHADOWS, PRIM_GLOW, 0]))", "0"),
         ("(string)llGetListLength(llGetBoundingBox(NULL_KEY))", "0"),
         ("(string)llWorldPosToHUD(llGetPos())", "<0.00000, 0.00000, 0.00000>"),
         ("llGetLinkName(1)", "00000000-0000-0000-0000-000000000000"),
@@ -109,6 +111,24 @@ public class SecondLifeResultsTests
         ("llList2CSV(llLinksetDataDeleteFound(\"*\", \"\"))", "0, 0"),
         ("(string)llLinksetDataDelete(\"open\")", "0"),
         ("(string)Fill()", "32 3072"),
+        ("llDumpList2String(llListSort([3,\"a\",1,\"b\",2], 1, FALSE), \" \")", "2 b 1 a 3"),
+        ("llDumpList2String(llListSort([1,\"a\",1,\"b\",2,\"c\",1,\"d\"], 2, FALSE), \" \")", "2 c 1 d 1 b 1 a"),
+        ("llDumpList2String(llListSort([2,\"a\",1,\"b\",1,\"c\",2,\"d\",1,\"e\"], 2, TRUE), \" \")", "1 b 1 c 1 e 2 d 2 a"),
+        ("llDumpList2String(llListSort([<1,0,0>,<0,1,0>,<0,0,1>], 1, FALSE), \" \")", "<0.000000, 0.000000, 1.000000> <0.000000, 1.000000, 0.000000> <1.000000, 0.000000, 0.000000>"),
+        ("llDumpList2String(llListSort([3, 1.5, 2, 0.5, 1], 1, TRUE), \" \")", "1 0.500000 2 1.500000 3"),
+        ("llDumpList2String(llListSort([3, 1.5, 2, 0.5, 1], 1, FALSE), \" \")", "1 0.500000 2 1.500000 3"),
+        ("llDumpList2String(llListSortStrided([1,\"b\",2,\"a\",3,\"b\",4,\"a\"], 2, 1, TRUE), \" \")", "2 a 4 a 3 b 1 b"),
+        ("llDumpList2String(llListSortStrided([1,\"b\",2,\"a\",3,\"b\",4,\"a\"], 2, 1, FALSE), \" \")", "3 b 1 b 4 a 2 a"),
+        ("llDumpList2String(llListSortStrided([1,3,2,\"a\",3,1,4,\"b\",5,2], 2, 1, FALSE), \" \")", "5 2 4 b 3 1 2 a 1 3"),
+        ("llDumpList2String(llListSort([\"b\",\"A\",\"a\",\"B\",\"_\",\"1\"], 1, FALSE), \" \")", "b a _ B A 1"),
+        ("llJsonSetValue(\"{\\\"b\\\":\\\"p/q\\\"}\", [\"a/b\"], \"x/y\")", "{\"a\\/b\":\"x\\/y\",\"b\":\"p/q\"}"),
+        ("llEscapeURL(llUnescapeURL(\"a%4zb\"))", "a%40b"),
+        ("llEscapeURL(llUnescapeURL(\"a%z4b\"))", "a%04b"),
+        ("llUnescapeURL(\"a%zzb\")", "a"),
+        ("llUnescapeURL(\"a%4\")", "a"),
+        ("llUnescapeURL(\"%E2%82\") + llUnescapeURL(\"%F0%9F%98b\") + llUnescapeURL(\"%80%C3b\")", "?????b??b"),
+        ("If((key)\"x\") + If(NULL_KEY) + If(_unset) + If(llGetKey()) + If(llToUpper((string)llGetKey()))", "no no no yes yes "),
+        ("IfText(\"x\") + IfText(\"\")", "yes no "),
         ("(string)(_handle2 > _handle1)", "1"),
         ("(string)_unset", ""),
     ];
@@ -119,6 +139,18 @@ float _one = 1.0;
 integer _handle1;
 integer _handle2;
 key _unset;
+
+string If(key value)
+{
+    if (value) return ""yes "";
+    return ""no "";
+}
+
+string IfText(string value)
+{
+    if (value) return ""yes "";
+    return ""no "";
+}
 
 // 32 values of 4000 fit in 131072, and the next does not
 string Fill()
@@ -138,6 +170,7 @@ default
     {
         llSetObjectName(""a|b\nc \u00e9\u20ac"");
         llSetObjectDesc(""d|e"");
+        llSetClickAction(CLICK_ACTION_PAY);
         llSetPrimitiveParams([PRIM_HEALTH, 40.0, PRIM_SIZE, <0.5, 0.5, 0.5>]);
         llLinksetDataWrite(""open"", ""o"");
         llLinksetDataWrite(""K"", ""k"");
@@ -235,6 +268,56 @@ default
         Assert.True(h.PumpUntil(() => h.SaidOn.Any(m => m.Message.Contains("Too Many Listens")), TimeSpan.FromSeconds(20)),
             string.Join("\n", h.SaidOn.TakeLast(3)));
         Assert.Equal("65", h.SaidOn.Last(m => m.Channel == 7).Message);
+    }
+
+    /// <summary>Which changes a script makes raise the changed event: in Second Life not a texture, nor a move, nor the size it has.</summary>
+    [Theory]
+    [InlineData(false, true, "2 2 - - 2 8 - 4 -")]
+    [InlineData(true, true, "2 2 - - 2 8 - 4 -")]
+    [InlineData(true, false, "2 - 16 16 16+2 8 - 4 32768")]
+    public void Changed_ByTheScriptItself_IsToldAsInSecondLife(bool yengine, bool secondLife, string heard)
+    {
+        using SchedulerHarness h = Harness(secondLife);
+        Rez(h, yengine, """
+            integer _step = -1;
+            string _changes;
+            default
+            {
+                state_entry()
+                {
+                    llSetTimerEvent(0.3);
+                }
+
+                timer()
+                {
+                    if (_step >= 0)
+                    {
+                        if (_changes == "") _changes = "-";
+                        llSay(7, _changes);
+                    }
+                    _changes = "";
+                    ++_step;
+                    if (_step == 0) llSetColor(<1.0, 0.0, 0.0>, ALL_SIDES);
+                    if (_step == 1) llSetColor(<1.0, 0.0, 0.0>, ALL_SIDES);
+                    if (_step == 2) llSetTexture(TEXTURE_BLANK, ALL_SIDES);
+                    if (_step == 3) llSetPrimitiveParams([PRIM_GLOW, ALL_SIDES, 0.2]);
+                    if (_step == 4) llSetPrimitiveParams([PRIM_TEXTURE, 0, TEXTURE_PLYWOOD, <1.0, 1.0, 0.0>, ZERO_VECTOR, 0.0, PRIM_COLOR, 0, <0.0, 1.0, 0.0>, 1.0]);
+                    if (_step == 5) llSetScale(<0.6, 0.5, 0.5>);
+                    if (_step == 6) llSetScale(<0.6, 0.5, 0.5>);
+                    if (_step == 7) llSetPrimitiveParams([PRIM_TYPE, PRIM_TYPE_SPHERE, PRIM_HOLE_DEFAULT, <0.0, 1.0, 0.0>, 0.0, ZERO_VECTOR, <0.0, 1.0, 0.0>]);
+                    if (_step == 8) llSetPos(llGetPos() + <0.0, 0.0, 0.1>);
+                }
+
+                changed(integer change)
+                {
+                    if (_changes != "") _changes += "+";
+                    _changes += (string)change;
+                }
+            }
+            """);
+
+        Assert.True(h.PumpUntil(() => h.SaidOn.Count(m => m.Channel == 7) >= 9, TimeSpan.FromSeconds(30)));
+        Assert.Equal(heard, string.Join(' ', h.SaidOn.Where(m => m.Channel == 7).Take(9).Select(m => m.Message)));
     }
 
     /// <summary>Second Life adds a change to the changed event that waits last, when others wait before it.</summary>

@@ -2660,6 +2660,18 @@ namespace InWorldz.Phlox.VM
             _state.TopFrame.Locals[lidx] = newVal;
         }
 
+        /// <summary>A key holds as a condition in Second Life only when it is one: (key)"x" does not, and "x" does.</summary>
+        private void Op_Keyeval()
+        {
+            if (SecondLifeResults && _state.Operands.Peek() is string key)
+            {
+                _state.Operands.Pop();
+                SafeOperandsPush(SecondLifeCasts.IsKey(key) ? 1 : 0);
+            }
+            else
+                Op_Booleval();
+        }
+
         private void Op_Booleval()
         {
             object operand = _state.Operands.Pop();

@@ -41,6 +41,14 @@ public class SecondLifeHttpOutTests
         ("HTTP_EXTENDED_ERROR, TRUE, HTTP_METHOD, \"PATCHY\"", 405, null),
         ("HTTP_EXTENDED_ERROR, TRUE, HTTP_CUSTOM_HEADER, \"Host\", \"x\"", 473, null),
         ("HTTP_METHOD, \"PATCHY\", HTTP_EXTENDED_ERROR, TRUE", 405, null),
+        ("HTTP_METHOD, \"PATCH\"", 200, null),
+        ("HTTP_BODY_MAXLENGTH, 0", -1, "HTTP_BODY_MAXLENGTH value is invalid"),
+        ("HTTP_BODY_MAXLENGTH, 16384", 200, null),
+        ("HTTP_BODY_MAXLENGTH, \"100\"", -1, "HTTP_BODY_MAXLENGTH value is not an integer"),
+        ("\"x\", 1", -1, "HTTP parameter key 1 is not an integer"),
+        ("HTTP_CUSTOM_HEADER, \"\", \"a\"", 200, null),
+        ("HTTP_CUSTOM_HEADER, \"X A\", \"a\"", 400, null),
+        ("HTTP_EXTENDED_ERROR, TRUE, HTTP_ACCEPT, \"bad\", HTTP_METHOD, \"PATCHY\"", 472, "HTTP_ACCEPT: value 'bad' is invalid."),
     ];
 
     [Theory]
@@ -99,15 +107,15 @@ public class SecondLifeHttpOutTests
             SchedulerHarnessYEngine.Rez(r.H, r.H.Prim, source);
         else
             r.H.RezScript(source);
-        r.PumpUntil(() => r.H.SaidOn.Any(m => m.Message.StartsWith($"{Requests.Length + 1}|")), 50);
+        r.PumpUntil(() => r.H.SaidOn.Any(m => m.Message.StartsWith($"{Requests.Length + 1}|")), 60);
 
         string[][] said = r.H.SaidOn.Where(m => m.Channel == 7).Select(m => m.Message.Split('|', 3)).ToArray();
         Assert.Equal([.. Requests.Select((q, i) => $"{i} {q.Status}"), $"{Requests.Length} -1", $"{Requests.Length + 1} 471"],
             said.Select(m => m[0] + " " + m[1]));
         Assert.All(said.Where(m => m[1] == "-1"), m => Assert.Equal(UUID.Zero.ToString(), m[2]));
         string[] errors = r.H.SaidOn.Where(m => m.Channel == DebugChannel).Select(m => m.Message).ToArray();
-        Assert.All(Requests.Where(q => q.Error is not null), q => Assert.Contains(errors, e => e.EndsWith(": " + q.Error)));
-        Assert.Contains(errors, e => e.EndsWith(": URL passed to llHTTPRequest is not valid"));
+        Assert.All(Requests.Where(q => q.Error is not null), q => Assert.Contains(errors, e => e.Replace("Script error: ", "") == q.Error));
+        Assert.Contains(errors, e => e.EndsWith("URL passed to llHTTPRequest is not valid"));
         Assert.Equal("""
             {
                "detail" : "Invalid custom header in position 2",
@@ -135,6 +143,45 @@ public class SecondLifeHttpOutTests
             }
 
             """, said[^1][2]);
+    }
+
+    /// <summary>What the script is told with HTTP_EXTENDED_ERROR, as Second Life's main grid answered on 27 December 2026.</summary>
+    [Theory]
+    [InlineData(415, "llHTTPRequest unsupported mime type", "llHTTPRequest does not support mime type bad in position 3.", "HTTP_METHOD", "POST", "HTTP_MIMETYPE", "bad")]
+    [InlineData(472, "llHTTPRequest parameter error.", "llHTTPRequest does not support mime type bad in position 2.", "HTTP_ACCEPT", "bad")]
+    [InlineData(415, "llHTTPRequest unsupported mime type", "llHTTPRequest does not support mime type */* in position 2.", "HTTP_ACCEPT", "*/*")]
+    [InlineData(472, "llHTTPRequest parameter error.", "Invalid user agent a b in position 2", "HTTP_USER_AGENT", "a b")]
+    [InlineData(472, "llHTTPRequest parameter error.", "Missing parameter value for key after index 1.", "HTTP_METHOD")]
+    [InlineData(472, "llHTTPRequest parameter error.", "Parameter key in position 2 is not recognized.", "99", "1")]
+    [InlineData(472, "llHTTPRequest parameter error.", "Parameter key in position 3 is not recognized.", "HTTP_METHOD", "GET", "99", "1")]
+    [InlineData(472, "llHTTPRequest parameter error.", "Maximum body length must be an integer in position 2", "HTTP_BODY_MAXLENGTH", "text")]
+    [InlineData(472, "llHTTPRequest parameter error.", "llHTTPRequest does not support mime type text/plain;charset=utf-8 in position 2.", "HTTP_ACCEPT", "text/plain;charset=utf-8")]
+    [InlineData(473, "llHTTPRequest parameter error.", "Invalid custom header in position 2", "HTTP_CUSTOM_HEADER", "X:A", "a")]
+    [InlineData(405, "Unrecognized HTTP Method.", "HTTP method OPTIONS is unsupported at position 2.", "HTTP_METHOD", "OPTIONS")]
+    [InlineData(473, "llHTTPRequest parameter error.", "Invalid custom header in position 2", "HTTP_CUSTOM_HEADER", "X-A", "a\nb")]
+    [InlineData(472, "llHTTPRequest parameter error.", "Maximum body length must be in the rage (0, 16384] in position 2", "HTTP_BODY_MAXLENGTH", "20000")]
+    public void Refusal_WithExtendedError_SaysWhatSecondLifeSays(int status, string title, string detail, params string[] options)
+    {
+        string[] read = [((int)HttpRequestConstants.HTTP_EXTENDED_ERROR).ToString(), "1",
+            .. options.Select(o => Enum.TryParse(o, out HttpRequestConstants name) ? ((int)name).ToString() : o)];
+
+        SecondLifeHttpRequest request = SecondLifeHttpRequest.Read("http://example.org/", read, i => int.TryParse(read[i], out _));
+
+        Assert.True(request.AnswersRefusal);
+        Assert.Equal((status, title, detail), (request.Refused.Status, request.Refused.Title, request.Refused.Detail));
+    }
+
+    /// <summary>Second Life sends a header whose name has a space, and its proxy answers with this page.</summary>
+    [Fact]
+    public void Header_WithASpaceInItsName_IsAnsweredByTheProxysPage()
+    {
+        SecondLifeHttpRequest request = SecondLifeHttpRequest.Read("http://example.org/",
+            [((int)HttpRequestConstants.HTTP_CUSTOM_HEADER).ToString(), "X A", "a"], i => i == 0);
+
+        Assert.True(request.AnswersRefusal);
+        Assert.Equal(400, request.Refused.Status);
+        Assert.Equal(219, request.Refused.Body.Length);
+        Assert.Contains("<TITLE>Bad Request</TITLE>", request.Refused.Body);
     }
 
     /// <summary>An option without its value stopped the whole script.</summary>

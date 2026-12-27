@@ -403,11 +403,11 @@ namespace InWorldz.Phlox.Compiler
         // ── Control flow ──────────────────────────────────────────────────────
 
         public static string IfElse(string evalExpr, string stmt, string altStmt,
-            string endLabel, string altLabel, bool needsBoolEval)
+            string endLabel, string altLabel, string condOp)
         {
             var sb = new StringBuilder();
             sb.AppendLine(evalExpr);
-            if (needsBoolEval) sb.AppendLine("booleval");
+            if (condOp != null) sb.AppendLine(condOp);
             sb.AppendLine($"brf {altLabel}");
             if (stmt != null) sb.AppendLine(stmt);
             sb.AppendLine($"jmp {endLabel}");
@@ -418,12 +418,12 @@ namespace InWorldz.Phlox.Compiler
         }
 
         public static string While(string evalExpr, string stmt,
-            string loopStartLabel, string loopOutLabel, bool needsBoolEval)
+            string loopStartLabel, string loopOutLabel, string condOp)
         {
             var sb = new StringBuilder();
             sb.AppendLine($"{loopStartLabel}:");
             sb.AppendLine(evalExpr);
-            if (needsBoolEval) sb.AppendLine("booleval");
+            if (condOp != null) sb.AppendLine(condOp);
             sb.AppendLine($"brf {loopOutLabel}");
             if (stmt != null) sb.AppendLine(stmt);
             sb.AppendLine($"jmp {loopStartLabel}");
@@ -432,13 +432,13 @@ namespace InWorldz.Phlox.Compiler
         }
 
         public static string DoWhile(string evalExpr, string stmt,
-            string loopStartLabel, string loopOutLabel, bool needsBoolEval)
+            string loopStartLabel, string loopOutLabel, string condOp)
         {
             var sb = new StringBuilder();
             sb.AppendLine($"{loopStartLabel}:");
             if (stmt != null) sb.AppendLine(stmt);
             sb.AppendLine(evalExpr);
-            if (needsBoolEval) sb.AppendLine("booleval");
+            if (condOp != null) sb.AppendLine(condOp);
             sb.AppendLine($"brf {loopOutLabel}");
             sb.AppendLine($"jmp {loopStartLabel}");
             sb.AppendLine($"{loopOutLabel}:");
@@ -446,7 +446,7 @@ namespace InWorldz.Phlox.Compiler
         }
 
         public static string ForLoop(string initExpr, string condExpr, string loopExpr,
-            string stmt, string loopStartLabel, string loopOutLabel, bool needsBoolEval)
+            string stmt, string loopStartLabel, string loopOutLabel, string condOp)
         {
             var sb = new StringBuilder();
             if (!string.IsNullOrEmpty(initExpr))
@@ -458,7 +458,7 @@ namespace InWorldz.Phlox.Compiler
             if (!string.IsNullOrEmpty(condExpr))
             {
                 sb.AppendLine(condExpr);
-                if (needsBoolEval) sb.AppendLine("booleval");
+                if (condOp != null) sb.AppendLine(condOp);
                 sb.AppendLine($"brf {loopOutLabel}");
             }
             if (stmt != null) sb.AppendLine(stmt);

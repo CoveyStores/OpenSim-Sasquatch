@@ -817,7 +817,7 @@ public class TypeCast
     }
     public static bool KeyToBool(string x)
     {
-        return (x != "") && (x != ScriptBaseClass.NULL_KEY);
+        return Results.SecondLife ? SecondLifeCasts.IsKey(x) : (x != "") && (x != ScriptBaseClass.NULL_KEY);
     }
     public static bool ListToBool(LSL_List x)
     {
