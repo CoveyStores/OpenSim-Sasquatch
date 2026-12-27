@@ -158,8 +158,15 @@ InWorldz did not wait; `iwGiveLinkInventoryList` (3 s) and `iwDeliverInventoryLi
 when it fails early, as SL documents; InWorldz returned at once from an early failure.
 
 ### HTTP
-- The metadata list in `http_response` is always empty: `HTTP_BODY_TRUNCATED` is never sent
-  ([Http_response](https://wiki.secondlife.com/wiki/Http_response)).
+- `HTTP_EXTENDED_ERROR` is accepted but changes nothing: an error is reported in the ordinary
+  way, not as the JSON SL describes, and a refused request still returns no key
+  ([LlHTTPRequest](https://wiki.secondlife.com/wiki/LlHTTPRequest)). YEngine is the same.
+- `HTTP_USER_AGENT` is added to the operator's `[Network] user_agent`. A response whose type
+  `HTTP_ACCEPT` does not name gives status 415. Without `HTTP_ACCEPT` every type is taken,
+  where SL takes text and a few application types.
+  `[LL-Functions] HttpAcceptAndUserAgent = false` ignores both, as Phlox did before.
+- A response whose body fails, or is not complete at the timeout, is status 499, unless
+  `[LL-Functions] HttpFailedBodyIsError = false`.
 - The simulator's `X-SecondLife-*` headers are added after the script's own headers, so a
   script cannot forge them. A custom header beginning with `x-secondlife` is dropped.
 - Custom headers follow YEngine's rules, with its error texts: `Host`, `User-Agent`, `Referer`,
@@ -174,9 +181,14 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
   (`[Network] OutboundDisallowForUserScripts`).
 
 ### Values that differ from SL
-- `llHash` uses the DJB2 hash. SL uses SDBM
-  ([LlHash](https://wiki.secondlife.com/wiki/LlHash)), so the values differ from SL's (and
-  from YEngine's, which follows SL).
+- `llHash` uses the DJB2 hash, unless `[LL-Functions] SecondLifeHash = true`. SL uses SDBM
+  ([LlHash](https://wiki.secondlife.com/wiki/LlHash)), as does YEngine, so the default values
+  differ from theirs. The setting is off by default because content may have stored the values.
+- `llComputeHash` `"md5_sha1"` gives the SHA-1 of the MD5's hex text, unless `SecondLifeHash` is
+  on. With it, it gives the MD5 followed by the SHA-1 (72 hex characters), as
+  YEngine and OpenSSL do, and as a script on SL's main grid was given. The SL wiki names the
+  algorithm without describing its result
+  ([LlComputeHash](https://wiki.secondlife.com/wiki/LlComputeHash)).
 - `llGetEnv` ([LlGetEnv](https://wiki.secondlife.com/wiki/LlGetEnv)):
   - `dynamic_pathfinding` is always `"disabled"`;
   - `region_cpu_ratio` is always `"1"`.
@@ -655,9 +667,10 @@ pauses 15 ms after every chat call instead (`ChatThrottle`).
 - `llGiveInventoryList` gives nothing to an avatar with no presence in the region and says so
   on DEBUG_CHANNEL, as SL and YEngine; `llGiveInventory` and `iwDeliverInventory[List]` still
   deliver to an avatar elsewhere or offline.
-- `llGetUsername` returns "First Last" where YEngine returns "first.last". Both answer only for
-  an avatar the region holds (root or child agent), else `""`; `llRequestUsername` answers for
-  any avatar with an account, here or not. For a key no account has, `llRequestUsername` and
+- `llGetUsername` and `llRequestUsername` give "First Last" where SL and YEngine give
+  "first.last", unless `[LL-Functions] SecondLifeUsernames = true`.
+- `llGetUsername` answers, as YEngine's, only for an avatar the region holds (root or child
+  agent), else `""`; `llRequestUsername` answers for any avatar with an account, here or not. For a key no account has, `llRequestUsername` and
   `llRequestDisplayName` raise no dataserver event, as the SL wiki says of both.
 - `llManageEstateAccess` never bans the estate owner's partner, the partner named on the estate
   owner's profile, as Halcyon refused it: the call returns `FALSE`, nothing changes, and neither
@@ -802,6 +815,9 @@ Section 4 lists the `iw*` functions that do nothing or only part of their job.
 
 `iwGetAgentData` and `llRequestAgentData` answer InWorldz's `DATA_ACCOUNT_TYPE` (11001) with the
 account's user title, the label the viewer's profile shows; most accounts have none, so `""`.
+Both answer `DATA_ONLINE` "0" for a stranger in another region who has ticked "Only friends and groups know I'm online",
+as Halcyon does. Second Life answered "1" (measured 25 December 2026, the script's owner not a friend; a shared group was not ruled out), as does
+`[LL-Functions] SecondLifeOnlineStatus = true`.
 
 ### `bot*` functions (59)
 Scripted bots (NPCs) through the region's bot manager:
@@ -923,11 +939,12 @@ such list.
 - `llGetObjectDetails`:
   - `OBJECT_PRIM_EQUIVALENCE` is the prim count, which is what this simulator's parcels count;
     `OBJECT_SERVER_COST` is 0;
-  - any `OBJECT_*` code not handled returns `OBJECT_UNKNOWN_DETAIL` (-1), as SL does for an
-    unknown code. That includes `OBJECT_PRIM_COUNT`, `OBJECT_TOTAL_INVENTORY_COUNT`,
-    `OBJECT_REZZER_KEY`, `OBJECT_CREATION_TIME`, `OBJECT_SIT_COUNT`, `OBJECT_TEXT`,
-    `OBJECT_SCALE` and others.
-- `llHash`: see section 1.
+  - `OBJECT_HEALTH`, `OBJECT_DAMAGE`, `OBJECT_DAMAGE_TYPE`, `OBJECT_PERMS` and
+    `OBJECT_PERMS_COMBINED` return `OBJECT_UNKNOWN_DETAIL` (-1), as for an unknown code. YEngine
+    is the same;
+  - `OBJECT_SELECT_COUNT` is always 0, and `OBJECT_ACCOUNT_LEVEL` is 1 for every avatar.
+  - with `[LL-Functions] LaterObjectDetails = false`, every flag from `OBJECT_OMEGA` (29) on is
+    unknown (-1), as it was before.
 - `iwReverseString` reverses UTF-16 code units, as Halcyon does: a character outside the
   Basic Multilingual Plane (most emoji) comes back as two broken halves, and a combining
   accent moves in front of the letter it belonged to.

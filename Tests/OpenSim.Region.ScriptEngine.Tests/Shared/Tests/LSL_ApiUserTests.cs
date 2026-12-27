@@ -33,6 +33,7 @@ using Xunit;
 using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.CoreModules.Framework.UserManagement;
+using OpenSim.Region.CoreModules.ServiceConnectorsOut.Presence;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Shared.Api;
 using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
@@ -95,6 +96,108 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Thread.Sleep(apiGrp1.LlRequestAgentDataCacheTimeoutMs + 50);
             apiGrp1.llRequestAgentData(userId.ToString(), ScriptBaseClass.DATA_ONLINE);
             Assert.Equal(0, WaitForOnlineReply(scriptItem.ItemID));
+        }
+
+        // An avatar in another region is online. Its "Only friends and groups know I'm online" is not consulted, and SL
+        // ignores it too (main grid, 25 December 2026).
+        [Fact]
+        public void LlRequestAgentDataOnline_AnAvatarInAnotherRegion_IsOnline()
+        {
+            UUID userId = UUID.Random();
+            UserAccountHelpers.CreateUserWithInventory(m_scene, userId);
+            UUID session = UUID.Random();
+            ((LocalPresenceServicesConnector)m_scene.PresenceService).m_PresenceService.LoginAgent(userId.ToString(), session, UUID.Random());
+            m_scene.PresenceService.ReportAgent(session, UUID.Random());
+            SceneObjectPart part = SceneHelpers.AddSceneObject(m_scene).RootPart;
+            TaskInventoryItem scriptItem = TaskInventoryHelpers.AddScript(m_scene.AssetService, part);
+            LSL_Api api = new();
+            api.Initialize(m_engine, part, scriptItem);
+
+            api.llRequestAgentData(userId.ToString(), ScriptBaseClass.DATA_ONLINE);
+
+            Assert.Equal(1, WaitForOnlineReply(scriptItem.ItemID));
+        }
+
+        // The simulator can hold an avatar as unknown, after an account lookup that failed for example. The presence service
+        // having a session for it is answer enough; without one the script still gets no event, as for a key that is nobody's.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void LlRequestAgentDataOnline_AnAvatarTheSimulatorDoesNotKnow_IsAnsweredWhenItHasASession(bool online)
+        {
+            UUID userId = UUID.Random();
+            UUID session = UUID.Random();
+            if (online)
+            {
+                ((LocalPresenceServicesConnector)m_scene.PresenceService).m_PresenceService.LoginAgent(userId.ToString(), session, UUID.Random());
+                m_scene.PresenceService.ReportAgent(session, UUID.Random());
+            }
+            SceneObjectPart part = SceneHelpers.AddSceneObject(m_scene).RootPart;
+            TaskInventoryItem scriptItem = TaskInventoryHelpers.AddScript(m_scene.AssetService, part);
+            LSL_Api api = new();
+            api.Initialize(m_engine, part, scriptItem);
+            FireAndForgetMethod before = Util.FireAndForgetMethod;
+            Util.FireAndForgetMethod = FireAndForgetMethod.RegressionTest;   // the lookup runs inside the call
+            try
+            {
+                api.llRequestAgentData(userId.ToString(), ScriptBaseClass.DATA_ONLINE);
+            }
+            finally
+            {
+                Util.FireAndForgetMethod = before;
+            }
+
+            if (online)
+                Assert.Equal(1, WaitForOnlineReply(scriptItem.ItemID));
+            else
+                Assert.False(m_engine.PostedEvents.ContainsKey(scriptItem.ItemID));
+        }
+
+        // SL: "TRUE ... if the object has no group and the argument is NULL_KEY" (https://wiki.secondlife.com/wiki/LlSameGroup).
+        [Theory]
+        [InlineData(false, 1)]
+        [InlineData(true, 0)]
+        public void LlSameGroup_NullKey_IsTrueOnlyWithoutAGroup(bool hasGroup, int expected)
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            so.RootPart.GroupID = hasGroup ? UUID.Random() : UUID.Zero;
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            Assert.Equal(expected, api.llSameGroup(ScriptBaseClass.NULL_KEY).value);
+        }
+
+        // SL: OBJECT_ACCOUNT_LEVEL is -1 for anything but an avatar (https://wiki.secondlife.com/wiki/LlGetObjectDetails).
+        [Fact]
+        public void LlGetObjectDetails_AccountLevelOfAnObject_IsMinusOne()
+        {
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            LSL_Types.list details = api.llGetObjectDetails(so.UUID.ToString(),
+                new LSL_Types.list(new LSL_Types.LSLInteger(ScriptBaseClass.OBJECT_ACCOUNT_LEVEL)));
+
+            Assert.Equal(-1, ((LSL_Types.LSLInteger)details.Data[0]).value);
+        }
+
+        // [LL-Functions] SameGroupNullKey and AccountLevelAvatarsOnly, both off: the results from before those two fixes.
+        [Fact]
+        public void WithTheirSettingsOff_NullKeyIsNeverTheSameGroupAndAnObjectsAccountLevelIsOne()
+        {
+            Nini.Config.IConfig llFunctions = m_engine.ConfigSource.AddConfig("LL-Functions");
+            llFunctions.Set("SameGroupNullKey", false);
+            llFunctions.Set("AccountLevelAvatarsOnly", false);
+            SceneObjectGroup so = SceneHelpers.AddSceneObject(m_scene);
+            so.RootPart.GroupID = UUID.Zero;
+            LSL_Api api = new();
+            api.Initialize(m_engine, so.RootPart, TaskInventoryHelpers.AddScript(m_scene.AssetService, so.RootPart));
+
+            LSL_Types.list details = api.llGetObjectDetails(so.UUID.ToString(),
+                new LSL_Types.list(new LSL_Types.LSLInteger(ScriptBaseClass.OBJECT_ACCOUNT_LEVEL)));
+
+            Assert.Equal(0, api.llSameGroup(ScriptBaseClass.NULL_KEY).value);
+            Assert.Equal(1, ((LSL_Types.LSLInteger)details.Data[0]).value);
         }
 
         /// <summary>

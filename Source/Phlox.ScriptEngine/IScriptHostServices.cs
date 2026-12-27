@@ -34,6 +34,14 @@ namespace Phlox.ScriptEngine
         ServiceCallDeferralMode ServiceCallDeferral { get; }
         bool AllowGodFunctions { get; }
         bool AutomaticLinkPermission { get; }
+        /// <summary>[LL-Functions] SecondLifeHash: llHash and llComputeHash's md5_sha1 give Second Life's values.</summary>
+        bool SecondLifeHash => false;
+        /// <summary>[LL-Functions] SecondLifeUsernames: llGetUsername and llRequestUsername give "first.last".</summary>
+        bool SecondLifeUsernames => false;
+        /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE ignores "Only friends and groups know I'm online".</summary>
+        bool SecondLifeOnlineStatus => false;
+        /// <summary>[LL-Functions] LaterObjectDetails: llGetObjectDetails knows the flags from OBJECT_OMEGA (29) on.</summary>
+        bool LaterObjectDetails => true;
         float MinTimerInterval { get; }
 
         // Halcyon's anti-abuse slowdowns, each on or off.

@@ -4884,18 +4884,31 @@ namespace Phlox.ScriptEngine
             return names != null ? names.GetDisplayName(key) ?? string.Empty : sp.Name;
         }
 
-        public void llRequestDisplayName(string id)
+        public void llRequestDisplayName(string id) => RequestName(id, name => name);
+
+        /// <summary>
+        /// The username of an account name. Phlox has always given the account name itself, "First Last", and content may
+        /// rely on that. With [LL-Functions] SecondLifeUsernames it is as YEngine writes it (LSL_Api.Name2Username):
+        /// "first.last" in lower case, or "first" for a last name of Resident
+        /// (https://wiki.secondlife.com/wiki/LlGetUsername).
+        /// </summary>
+        private string ToUsername(string name)
         {
-            llRequestUsername(id);
+            if (m_ScriptEngine == null || !m_ScriptEngine.SecondLifeUsernames) return name;
+            string[] parts = name.Split(' ');
+            return (parts.Length > 1 && parts[1] == "Resident" ? parts[0] : name.Replace(' ', '.')).ToLowerInvariant();
         }
 
         public string llGetUsername(string id)
         {
             if (!UUID.TryParse(id, out UUID key) || key == UUID.Zero) return string.Empty;
-            return World?.GetScenePresence(key)?.Name ?? string.Empty;
+            return ToUsername(World?.GetScenePresence(key)?.Name ?? string.Empty);
         }
 
-        public void llRequestUsername(string id)
+        public void llRequestUsername(string id) => RequestName(id, ToUsername);
+
+        /// <summary>llRequestUsername and llRequestDisplayName: the account's name, as each of them writes it.</summary>
+        private void RequestName(string id, Func<string, string> write)
         {
             if (!UUID.TryParse(id, out UUID key)) { ReturnQueryKey(UUID.Zero); return; }
             UUID requestID = NewDataserverQuery();   // On the one dataserver path
@@ -4925,7 +4938,7 @@ namespace Phlox.ScriptEngine
                 name = acct.FirstName + " " + acct.LastName;
             }
 
-            PostDataserverEvent(requestID, name);
+            PostDataserverEvent(requestID, write(name));
         }
 
         /// <summary>InWorldz's DATA_ACCOUNT_TYPE (11001): Halcyon's profile CustomType; here the account's UserTitle.</summary>
@@ -4996,6 +5009,8 @@ namespace Phlox.ScriptEngine
         /// elsewhere is online to its owner's scripts, to its friends' scripts, and to everyone's unless
         /// it has ticked "Only friends and groups know I'm online"; if that setting cannot be read, it is
         /// not. Groups are not consulted. Makes service calls: run it off the scheduler thread.
+        /// With [LL-Functions] SecondLifeOnlineStatus that setting is ignored: SL told a script "1" about an avatar in the
+        /// next region with it ticked, as with it clear (measured on the main grid, 25 December 2026).
         /// </summary>
         private bool IsOnlineToThisScript(UUID agent)
         {
@@ -5003,6 +5018,7 @@ namespace Phlox.ScriptEngine
             if (sp != null && !sp.IsChildAgent) return true;
             if (!IsOnline(agent)) return false;
             if (agent == m_host.OwnerID) return true;
+            if (m_ScriptEngine != null && m_ScriptEngine.SecondLifeOnlineStatus) return true;
 
             try
             {
@@ -11413,7 +11429,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         private const int OBJECT_CHARACTER_TIME = 17, OBJECT_PATHFINDING_TYPE = 20, OBJECT_RENDER_WEIGHT = 24,
             OBJECT_HOVER_HEIGHT = 25, OBJECT_BODY_SHAPE_TYPE = 26, OBJECT_LAST_OWNER_ID = 27, OBJECT_CLICK_ACTION = 28,
             IW_OBJECT_SCRIPT_MEMORY_USED = 10001, OBJECT_UNKNOWN_DETAIL = -1, OPT_OTHER = -1, OPT_LEGACY_LINKSET = 0,
-            OPT_AVATAR = 1;
+            OPT_AVATAR = 1, OBJECT_OMEGA = 29, OBJECT_PRIM_COUNT = 30, OBJECT_TOTAL_INVENTORY_COUNT = 31,
+            OBJECT_REZZER_KEY = 32, OBJECT_GROUP_TAG = 33, OBJECT_TEMP_ATTACHED = 34, OBJECT_ATTACHED_SLOTS_AVAILABLE = 35,
+            OBJECT_CREATION_TIME = 36, OBJECT_SELECT_COUNT = 37, OBJECT_SIT_COUNT = 38, OBJECT_ANIMATED_COUNT = 39,
+            OBJECT_ANIMATED_SLOTS_AVAILABLE = 40, OBJECT_ACCOUNT_LEVEL = 41, OBJECT_MATERIAL = 42, OBJECT_MASS = 43,
+            OBJECT_TEXT = 44, OBJECT_REZ_TIME = 45, OBJECT_LINK_NUMBER = 46, OBJECT_SCALE = 47, OBJECT_TEXT_COLOR = 48,
+            OBJECT_TEXT_ALPHA = 49, OBJECT_LOCKED = 55, OBJECT_VOLUME_DETECT = 56;
 
         /// <summary>
         /// The script totals Halcyon adds up over an object's prims, or an avatar's attachments (GetPartScriptTotal,
@@ -11474,6 +11495,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             foreach (object param in parms.Data)
             {
                 int p; try { p = Convert.ToInt32(param); } catch { continue; }
+                p = KnownDetail(p);
                 switch (p)
                 {
                     case OBJECT_NAME:     ret.Add(part.Name); break;
@@ -11517,6 +11539,42 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     case OBJECT_BODY_SHAPE_TYPE:      ret.Add(-1f); break;
                     case OBJECT_LAST_OWNER_ID:        ret.Add(grp.LastOwnerID.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add((int)part.ClickAction); break;
+                    // OBJECT_OMEGA onwards, with the values YEngine gives (LSL_Api.llGetObjectDetails)
+                    case OBJECT_OMEGA:                ret.Add(part.AngularVelocity); break;
+                    case OBJECT_PRIM_COUNT:           ret.Add(grp.PrimCount); break;
+                    case OBJECT_TOTAL_INVENTORY_COUNT: ret.Add(grp.Parts.Sum(x => x.Inventory.Count)); break;
+                    case OBJECT_REZZER_KEY:           ret.Add(grp.RezzerID.ToString()); break;
+                    case OBJECT_GROUP_TAG:            ret.Add(string.Empty); break;
+                    case OBJECT_TEMP_ATTACHED:        ret.Add(grp.IsAttachment && grp.FromItemID.IsZero() ? 1 : 0); break;
+                    case OBJECT_ATTACHED_SLOTS_AVAILABLE: ret.Add(0); break;
+                    case OBJECT_CREATION_TIME:
+                        ret.Add(Util.ToDateTime(grp.RootPart.CreationDate).ToString("yyyy-MM-ddTHH:mm:ssZ",
+                            System.Globalization.CultureInfo.InvariantCulture)); break;
+                    case OBJECT_SELECT_COUNT:         ret.Add(0); break;
+                    case OBJECT_SIT_COUNT:            ret.Add(grp.GetSittingAvatarsCount()); break;
+                    case OBJECT_ANIMATED_COUNT:       ret.Add(grp.RootPart.Shape.MeshFlagEntry ? 1 : 0); break;
+                    case OBJECT_ANIMATED_SLOTS_AVAILABLE: ret.Add(0); break;
+                    case OBJECT_ACCOUNT_LEVEL:        ret.Add(-1); break;   // SL: -1 for anything but an avatar
+                    case OBJECT_MATERIAL:             ret.Add((int)part.Material); break;
+                    case OBJECT_MASS:
+                        ret.Add(100f * (grp.IsAttachment
+                            ? World.GetScenePresence(grp.AttachedAvatar)?.GetMass() ?? 0f : grp.GetMass())); break;
+                    case OBJECT_TEXT:                 ret.Add(part.Text ?? string.Empty); break;
+                    case OBJECT_REZ_TIME:
+                        ret.Add(part.Rezzed.ToString("yyyy-MM-ddTHH:mm:ss.ffffffZ",
+                            System.Globalization.CultureInfo.InvariantCulture)); break;
+                    case OBJECT_LINK_NUMBER:          ret.Add(part.LinkNum); break;
+                    case OBJECT_SCALE:                ret.Add(part.Scale); break;
+                    case OBJECT_TEXT_COLOR:
+                    {
+                        Color4 text = part.GetTextColor();
+                        ret.Add(new Vector3(text.R, text.G, text.B));
+                        break;
+                    }
+                    case OBJECT_TEXT_ALPHA:           ret.Add(part.GetTextAlpha()); break;
+                    case OBJECT_LOCKED:
+                        ret.Add((grp.EffectiveOwnerPerms & (uint)OpenMetaverse.PermissionMask.Move) != 0 ? 0 : 1); break;
+                    case OBJECT_VOLUME_DETECT:        ret.Add(grp.IsVolumeDetect ? 1 : 0); break;
                     // SL: "OBJECT_UNKNOWN_DETAIL is returned when passed an invalid integer parameter."
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
@@ -11524,12 +11582,23 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return new LSLList(ret);
         }
 
+        /// <summary>
+        /// The flag to answer for. With [LL-Functions] LaterObjectDetails off, one from OBJECT_OMEGA to OBJECT_VOLUME_DETECT is
+        /// unknown, as Phlox had it before.
+        /// </summary>
+        private int KnownDetail(int flag) =>
+            flag is >= OBJECT_OMEGA and <= OBJECT_VOLUME_DETECT && m_ScriptEngine is { LaterObjectDetails: false } ? OBJECT_UNKNOWN_DETAIL : flag;
+
+        private static int AnimatedAttachments(ScenePresence sp) =>
+            sp.GetAttachments().Count(x => x.RootPart.Shape.MeshFlagEntry);
+
         /// <summary>llGetObjectDetails for an avatar; iwGetAgentList's details are the same values.</summary>
         private void AvatarDetails(List<object> ret, ScenePresence sp, LSLList parms)
         {
             foreach (object param in parms.Data)
             {
                 int p; try { p = Convert.ToInt32(param); } catch { continue; }
+                p = KnownDetail(p);
                 switch (p)
                 {
                     case OBJECT_NAME:     ret.Add(sp.Name); break;
@@ -11572,6 +11641,32 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     }
                     case OBJECT_LAST_OWNER_ID:        ret.Add(UUID.Zero.ToString()); break;
                     case OBJECT_CLICK_ACTION:         ret.Add(0); break;
+                    // OBJECT_OMEGA onwards, with the values YEngine gives (LSL_Api.llGetObjectDetails)
+                    case OBJECT_OMEGA:                ret.Add(Vector3.Zero); break;
+                    case OBJECT_PRIM_COUNT:           ret.Add(sp.GetAttachments().Sum(x => x.PrimCount)); break;
+                    case OBJECT_TOTAL_INVENTORY_COUNT:
+                        ret.Add(sp.GetAttachments().Sum(x => x.Parts.Sum(y => y.Inventory.Count))); break;
+                    case OBJECT_REZZER_KEY:           ret.Add(sp.UUID.ToString()); break;
+                    case OBJECT_GROUP_TAG:            ret.Add(sp.Grouptitle ?? string.Empty); break;
+                    case OBJECT_ATTACHED_SLOTS_AVAILABLE:
+                        ret.Add(Constants.MaxAgentAttachments - sp.GetAttachmentsCount()); break;
+                    case OBJECT_ANIMATED_COUNT:       ret.Add(AnimatedAttachments(sp)); break;
+                    case OBJECT_ANIMATED_SLOTS_AVAILABLE: ret.Add(Math.Max(0, 2 - AnimatedAttachments(sp))); break;
+                    case OBJECT_ACCOUNT_LEVEL:        ret.Add(1); break;
+                    case OBJECT_MATERIAL:             ret.Add((int)Material.Flesh); break;
+                    case OBJECT_MASS:                 ret.Add(sp.GetMass()); break;
+                    case OBJECT_CREATION_TIME:
+                    case OBJECT_TEXT:
+                    case OBJECT_REZ_TIME:             ret.Add(string.Empty); break;
+                    case OBJECT_SCALE:                ret.Add(sp.Appearance.AvatarBoxSize); break;
+                    case OBJECT_TEXT_COLOR:           ret.Add(Vector3.Zero); break;
+                    case OBJECT_TEXT_ALPHA:           ret.Add(1f); break;
+                    case OBJECT_TEMP_ATTACHED:
+                    case OBJECT_SELECT_COUNT:
+                    case OBJECT_SIT_COUNT:
+                    case OBJECT_LINK_NUMBER:
+                    case OBJECT_LOCKED:
+                    case OBJECT_VOLUME_DETECT:        ret.Add(0); break;
                     default:                          ret.Add(OBJECT_UNKNOWN_DETAIL); break;
                 }
             }
@@ -14929,6 +15024,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     ScriptSleep(1000);
                     return string.Empty;
                 }
+                if (option == (int)HttpRequestConstants.HTTP_USER_AGENT && httpMod.AcceptAndUserAgent && !HttpRequestUserAgent.IsValid(value))
+                {
+                    YEngineError("llHTTPRequest", HttpRequestUserAgent.InvalidMessage);
+                    ScriptSleep(1000);
+                    return string.Empty;
+                }
+                if (option == (int)HttpRequestConstants.HTTP_ACCEPT && httpMod.AcceptAndUserAgent && !HttpRequestMimeType.IsValid(value))
+                {
+                    YEngineError("llHTTPRequest", "HTTP_ACCEPT is not a valid media type");
+                    ScriptSleep(1000);
+                    return string.Empty;
+                }
 
                 paramList.Add(option.ToString());
                 paramList.Add(value);
@@ -15096,6 +15203,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             headers["X-SecondLife-Local-Rotation"] = string.Format(inv, "({0:0.000000}, {1:0.000000}, {2:0.000000}, {3:0.000000})", rotation.X, rotation.Y, rotation.Z, rotation.W);
             headers["X-SecondLife-Owner-Name"] = ownerName;
             headers["X-SecondLife-Owner-Key"] = owner.ToString();
+            // As YEngine: the operator's User-Agent, when there is one
+            string userAgent = m_ScriptEngine?.ConfigSource?.Configs["Network"]?.GetString("user_agent", string.Empty);
+            if (!string.IsNullOrWhiteSpace(userAgent))
+                headers["User-Agent"] = userAgent;
         }
 
         /// <summary>osKey2Name's lookup without its OSSL threat-level check: the account service, then user management.</summary>
@@ -15739,14 +15850,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     using (var alg = System.Security.Cryptography.SHA512.Create())
                         hash = alg.ComputeHash(data);
                     break;
+                case "sha224":
+                    // .NET has no SHA-224: the class YEngine's llComputeHash uses
+                    using (var alg = OpenSim.Region.ScriptEngine.Shared.Api.SHA224.Create())
+                        hash = alg.ComputeHash(data);
+                    break;
                 case "md5_sha1":
-                    // SL-specific: MD5 hash of the input, then SHA1 hash of that MD5 hex string
-                    byte[] md5Hash;
-                    using (var md5 = System.Security.Cryptography.MD5.Create())
-                        md5Hash = md5.ComputeHash(data);
-                    string md5Hex = BitConverter.ToString(md5Hash).Replace("-", "").ToLower();
-                    using (var sha1 = System.Security.Cryptography.SHA1.Create())
-                        hash = sha1.ComputeHash(System.Text.Encoding.UTF8.GetBytes(md5Hex));
+                    // With [LL-Functions] SecondLifeHash, OpenSSL's digest of that name, as YEngine: the MD5 of the input
+                    // followed by its SHA-1, 36 bytes. Without it, as Phlox has always had it: the SHA-1 of the MD5's hex.
+                    byte[] md5 = System.Security.Cryptography.MD5.HashData(data);
+                    hash = SecondLifeHash
+                        ? [.. md5, .. System.Security.Cryptography.SHA1.HashData(data)]
+                        : System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(Convert.ToHexStringLower(md5)));
                     break;
                 default:
                     ShoutError("llComputeHash: unsupported algorithm '" + algorithm + "'");
@@ -21208,16 +21323,35 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // ══════════════════════════════════════════════════════════════════════
 
         // ── 643: llHash ──
+        private bool SecondLifeHash => m_ScriptEngine != null && m_ScriptEngine.SecondLifeHash;
+
         public int llHash(string src)
         {
-            // SL-compatible fast integer hash of a string
-            // Uses DJB2 algorithm to match SL behavior
+            // SL uses SDBM, one step for each character as llOrd numbers it (https://wiki.secondlife.com/wiki/LlHash):
+            // hash = ord + (hash << 6) + (hash << 16) - hash, which is ord + hash * 65599. A pair of surrogates is one
+            // character; one without its partner gives 0, as YEngine's llHash does. Phlox has always used DJB2, and content
+            // may have stored its values, so Second Life's are opt-in ([LL-Functions] SecondLifeHash).
             if (string.IsNullOrEmpty(src)) return 0;
             unchecked
             {
-                int hash = 5381;
-                foreach (char c in src)
-                    hash = ((hash << 5) + hash) + c;
+                int hash = 0;
+                if (!SecondLifeHash)
+                {
+                    hash = 5381;
+                    foreach (char c in src)
+                        hash = ((hash << 5) + hash) + c;
+                    return hash;
+                }
+                for (int i = 0; i < src.Length; i++)
+                {
+                    int ord = src[i];
+                    if (char.IsSurrogate(src[i]))
+                    {
+                        if (i + 1 >= src.Length || !char.IsSurrogatePair(src[i], src[i + 1])) return 0;
+                        ord = char.ConvertToUtf32(src[i], src[++i]);
+                    }
+                    hash = hash * 65599 + ord;
+                }
                 return hash;
             }
         }

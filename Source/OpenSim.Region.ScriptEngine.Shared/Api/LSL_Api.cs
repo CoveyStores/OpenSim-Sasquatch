@@ -196,6 +196,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected int m_sleepMsOnGetNotecardLine = 100;
     protected string m_internalObjectHost = "lsl.opensim.local";
     protected bool m_restrictEmail = false;
+    protected bool m_sameGroupNullKey = true;
+    protected bool m_accountLevelAvatarsOnly = true;
     protected ISoundModule m_SoundModule = null;
 
     protected float m_avatarHeightCorrection = 0.2f;
@@ -552,6 +554,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
             if (lslConfig != null)
             {
                 m_restrictEmail = lslConfig.GetBoolean("RestrictEmail", m_restrictEmail);
+                m_sameGroupNullKey = lslConfig.GetBoolean("SameGroupNullKey", m_sameGroupNullKey);
+                m_accountLevelAvatarsOnly = lslConfig.GetBoolean("AccountLevelAvatarsOnly", m_accountLevelAvatarsOnly);
                 m_avatarHeightCorrection = lslConfig.GetFloat("AvatarHeightCorrection", m_avatarHeightCorrection);
                 m_useSimpleBoxesInGetBoundingBox = lslConfig.GetBoolean("UseSimpleBoxesInGetBoundingBox", m_useSimpleBoxesInGetBoundingBox);
                 m_addStatsInGetBoundingBox = lslConfig.GetBoolean("AddStatsInGetBoundingBox", m_addStatsInGetBoundingBox);
@@ -5472,7 +5476,10 @@ public void llDetachFromAvatar()
                     return;
 
                 UserData udt = umm.GetUserData(uuid);
-                if (udt == null || udt.IsUnknownUser)
+                bool unknown = udt == null || udt.IsUnknownUser;
+                // DATA_ONLINE needs no name or account: an avatar with a session is online even when this simulator holds
+                // it as unknown.
+                if (unknown && data != ScriptBaseClass.DATA_ONLINE)
                     return;
 
                 string reply = null;
@@ -5494,7 +5501,10 @@ public void llDetachFromAvatar()
                                 }
                                 m_PresenceInfoCache.AddOrUpdate(uuid, pinfo, m_llRequestAgentDataCacheTimeout);
                             }
-                            reply = pinfo == null ? "0" : "1";
+                            if (pinfo != null)
+                                reply = "1";
+                            else if (!unknown)
+                                reply = "0";
                         break;
                     case ScriptBaseClass.DATA_NAME:
                         reply = udt.FirstName + " " + udt.LastName;
@@ -7688,8 +7698,13 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llSameGroup(string id)
     {
-        if (!UUID.TryParse(id, out UUID uuid) || uuid.IsZero())
+        if (!UUID.TryParse(id, out UUID uuid))
             return 0;
+
+        // SL: an object with no group is in the same group as NULL_KEY (https://wiki.secondlife.com/wiki/LlSameGroup).
+        // [LL-Functions] SameGroupNullKey = false: never, as before.
+        if (uuid.IsZero())
+            return m_sameGroupNullKey && m_host.ParentGroup.RootPart.GroupID.IsZero() ? 1 : 0;
 
         // Check if it's a group key
         if (uuid.Equals(m_host.ParentGroup.RootPart.GroupID))
@@ -15166,6 +15181,31 @@ public void llDetachFromAvatar()
 
     static Regex llHTTPRequestRegex = new(@"^(https?:\/\/)(\w+):(\w+)@(.*)$", RegexOptions.Compiled);
 
+    /// <summary>
+    /// HTTP_VERBOSE_THROTTLE's value in the options: TRUE unless the script sets it FALSE
+    /// (https://wiki.secondlife.com/wiki/LlHTTPRequest).
+    /// </summary>
+    private static bool HttpVerboseThrottle(LSL_List parameters)
+    {
+        object[] data = parameters.Data;
+        bool verbose = true;
+        for (int i = 0; i + 1 < data.Length; i += 2)
+        {
+            if (!int.TryParse(data[i].ToString(), out int option))
+                break;
+            if (option == (int)HttpRequestConstants.HTTP_VERBOSE_THROTTLE)
+                verbose = data[i + 1].ToString() != "0";
+            else if (option == (int)HttpRequestConstants.HTTP_CUSTOM_HEADER)
+            {
+                // name and value pairs up to the next option, which starts with a digit (see llHTTPRequest)
+                ++i;
+                while (i + 2 < data.Length && !(data[i + 2].ToString() is { Length: > 0 } next && char.IsDigit(next[0])))
+                    i += 2;
+            }
+        }
+        return verbose;
+    }
+
     public LSL_Key llHTTPRequest(string url, LSL_List parameters, string body)
     {
         IHttpRequestModule httpScriptMod = m_ScriptEngine.World.RequestModuleInterface<IHttpRequestModule>();
@@ -15173,7 +15213,11 @@ public void llDetachFromAvatar()
             return string.Empty;
 
         if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID, m_item.ItemID))
+        {
+            if (HttpVerboseThrottle(parameters))
+                ReportError("llHTTPRequest", "request throttled: too many HTTP requests from this object or owner.");
             return ScriptBaseClass.NULL_KEY;
+        }
 
         if(!Uri.TryCreate(url, UriKind.Absolute, out Uri m_checkuri))
         {
@@ -15207,7 +15251,7 @@ public void llDetachFromAvatar()
                 flag = ldi;
             else flag = -1;
 
-            if(flag < 0 || flag > (int)HttpRequestConstants.HTTP_PRAGMA_NO_CACHE)
+            if(flag < 0 || flag > (int)HttpRequestConstants.HTTP_EXTENDED_ERROR)
             {
                 Error("llHTTPRequest", "Parameter " + i.ToString() + " is an invalid flag");
                 ScriptSleep(200);
@@ -15219,6 +15263,20 @@ public void llDetachFromAvatar()
             {
                 // the request module refuses it too; this says why
                 Error("llHTTPRequest", HttpRequestMimeType.InvalidMessage);
+                return string.Empty;
+            }
+
+            if (flag == (int)HttpRequestConstants.HTTP_USER_AGENT && httpScriptMod.AcceptAndUserAgent &&
+                !HttpRequestUserAgent.IsValid(parameters.Data[i+1].ToString()))
+            {
+                Error("llHTTPRequest", HttpRequestUserAgent.InvalidMessage);
+                return string.Empty;
+            }
+
+            if (flag == (int)HttpRequestConstants.HTTP_ACCEPT && httpScriptMod.AcceptAndUserAgent &&
+                !HttpRequestMimeType.IsValid(parameters.Data[i+1].ToString()))
+            {
+                Error("llHTTPRequest", "HTTP_ACCEPT is not a valid media type");
                 return string.Empty;
             }
 
@@ -16059,7 +16117,7 @@ public void llDetachFromAvatar()
                         ret.Add(new LSL_Integer(0));
                         break;
                     case ScriptBaseClass.OBJECT_ACCOUNT_LEVEL:
-                        ret.Add(new LSL_Integer(1));
+                        ret.Add(new LSL_Integer(m_accountLevelAvatarsOnly ? -1 : 1)); // SL: -1 for anything but an avatar
                         break;
                     case ScriptBaseClass.OBJECT_MATERIAL:
                         ret.Add(new LSL_Integer(obj.Material));
@@ -16131,6 +16189,13 @@ public void llDetachFromAvatar()
     /// <param name="message">The error message to report to the user.</param>
     internal void Error(string command, string message)
     {
+        ReportError(command, message);
+        Sleep(1000);
+    }
+
+    /// <summary>Error without its pause, for a call the script is expected to make again.</summary>
+    private void ReportError(string command, string message)
+    {
         string text = command + ": " + message;
         if (text.Length > 1023)
             text = text[..1023];
@@ -16140,7 +16205,6 @@ public void llDetachFromAvatar()
 
         IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
         wComm?.DeliverMessage(ChatTypeEnum.Shout, ScriptBaseClass.DEBUG_CHANNEL, m_host.Name, m_host.UUID, text);
-        Sleep(1000);
     }
 
     /// <summary>

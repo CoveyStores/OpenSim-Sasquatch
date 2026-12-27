@@ -171,6 +171,23 @@ namespace Phlox.ScriptEngine
         /// </summary>
         public bool AutomaticLinkPermission { get; private set; }
 
+        /// <summary>[LL-Functions] SecondLifeHash: llHash is SDBM, and llComputeHash's md5_sha1 is the MD5 followed by the
+        /// SHA-1. Off by default, because content may have stored the values Phlox gave before.</summary>
+        public bool SecondLifeHash { get; private set; }
+
+        /// <summary>[LL-Functions] SecondLifeUsernames: llGetUsername and llRequestUsername give "first.last" as Second
+        /// Life and YEngine do. Off by default, because content may compare them with "First Last".</summary>
+        public bool SecondLifeUsernames { get; private set; }
+
+        /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE says an avatar in another region is online whether or
+        /// not it has ticked "Only friends and groups know I'm online", as Second Life and YEngine do. Off by default,
+        /// because it tells scripts what the avatar asked to keep from strangers.</summary>
+        public bool SecondLifeOnlineStatus { get; private set; }
+
+        /// <summary>[LL-Functions] LaterObjectDetails: llGetObjectDetails knows the flags from OBJECT_OMEGA (29) on. On by
+        /// default; off, they give OBJECT_UNKNOWN_DETAIL (-1), as before, for content that tests for that.</summary>
+        public bool LaterObjectDetails { get; private set; } = true;
+
         /// <summary>
         /// Halcyon's reset throttle (LSLSystemAPI.ThrottleScriptResets): more than 5 resets of one script in one
         /// second puts it to sleep for 5 s, with a warning once an hour. [InWorldz.Phlox] ResetThrottle, default true: one of
@@ -297,6 +314,10 @@ namespace Phlox.ScriptEngine
             AllowGodFunctions = m_Config.GetBoolean("AllowGodFunctions",
                 config.Configs["YEngine"]?.GetBoolean("AllowGodFunctions", false) ?? false);
             AutomaticLinkPermission = config.Configs["YEngine"]?.GetBoolean("AutomaticLinkPermission", false) ?? false;
+            SecondLifeHash = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeHash", false) ?? false;
+            SecondLifeUsernames = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeUsernames", false) ?? false;
+            SecondLifeOnlineStatus = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeOnlineStatus", false) ?? false;
+            LaterObjectDetails = config.Configs["LL-Functions"]?.GetBoolean("LaterObjectDetails", true) ?? true;
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);
