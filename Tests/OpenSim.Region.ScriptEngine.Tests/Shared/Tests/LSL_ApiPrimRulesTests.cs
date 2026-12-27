@@ -120,11 +120,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             LSL_List res = Get(ScriptBaseClass.PRIM_DAMAGE);
             Assert.Equal(2, res.Length);
             Assert.Equal(100.0, res.GetStrictFloatItem(0), 3);
-            Assert.Equal(ScriptBaseClass.DAMAGE_TYPE_GENERIC, res.GetIntegerItem(1));
+            Assert.Equal(ScriptBaseClass.DAMAGE_TYPE_FIRE, res.GetIntegerItem(1));
         }
 
         [Fact]
-        public void HealthIsZeroUntilSet()
+        public void HealthIsKeptAndReadBack()
         {
             Assert.Equal(0.0, Get(ScriptBaseClass.PRIM_HEALTH).GetStrictFloatItem(0));
 
