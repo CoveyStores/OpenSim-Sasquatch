@@ -39,6 +39,7 @@ using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Shared;
+using OpenSim.Region.ScriptEngine.Shared.Api;
 
 namespace Phlox.ScriptEngine.AsyncCommand.Plugins
 {
@@ -51,9 +52,11 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
             m_CmdManager = CmdManager;
             maximumRange = CmdManager.m_ScriptEngine.Config.GetDouble("SensorMaxRange", 96.0d);
             maximumToReturn = CmdManager.m_ScriptEngine.Config.GetInt("SensorMaxResults", 32);
+            m_secondLife = ScriptResultSettings.FromConfig(CmdManager.m_ScriptEngine.ConfigSource).SecondLife;
         }
 
         private readonly object SenseLock = new object();
+        private readonly bool m_secondLife;
 
         private const int AGENT    = 1;
         private const int ACTIVE   = 2;
@@ -168,6 +171,7 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
                         ts.next = DateTime.UtcNow.AddSeconds(ts.interval);
                     }
                 }
+                SenseRepeaters.RemoveAll(ts => ts.interval == 0);   // a single llSensor has had its sweep
             }
         }
 
@@ -185,7 +189,20 @@ namespace Phlox.ScriptEngine.AsyncCommand.Plugins
             ts.range     = range > maximumRange ? maximumRange : range;
             ts.arc       = arc;
             ts.host      = host;
-            SensorSweep(ts);
+
+            if (!m_secondLife)
+            {
+                SensorSweep(ts);
+                return;
+            }
+
+            if (ScriptSensors.FindsNothing(type, range)) return;
+            // A script has one llSensor waiting: the next call takes the place of one not swept yet
+            lock (SenseRepeatListLock)
+            {
+                SenseRepeaters.RemoveAll(old => old.interval == 0 && old.itemID == m_itemID);
+                SenseRepeaters.Add(ts);
+            }
         }
 
         private void SensorSweep(SenseRepeatClass ts)

@@ -921,8 +921,9 @@ such list.
     SL's LSL does ([LlRezObjectWithParams](https://wiki.secondlife.com/wiki/LlRezObjectWithParams)).
     SLua's `ll.RezObjectWithParams` also returns `""` on failure, where SL's Lua returns
     `NULL_KEY`. YEngine returns `NULL_KEY` on failure.
-  - `REZ_FLAGS`, `REZ_ACCEL`, `REZ_OMEGA`, `REZ_SOUND`, `REZ_SOUND_COLLIDE` and `REZ_LOCK_AXES`
-    are read and ignored; `REZ_VEL`'s `inherit` is ignored.
+  - `REZ_ACCEL`, `REZ_OMEGA`, `REZ_SOUND`, `REZ_SOUND_COLLIDE` and `REZ_LOCK_AXES` are read and
+    ignored; `REZ_VEL`'s `inherit` is ignored. `REZ_FLAGS` sets whether the object is temporary,
+    physical, phantom and can be grabbed; its other flags are ignored, as on YEngine.
   - `REZ_TORQUE`, which SL does not document, is an unknown rule: like any unknown rule, a rule
     short of values or a value of the wrong type, it shouts an error and rezzes nothing, as
     YEngine does.

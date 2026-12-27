@@ -365,6 +365,10 @@ namespace Phlox.ScriptEngine
 
         // ── REZ_* ─────────────────────────────────────────────────────────
         public const int REZ_DAMAGE = 8;
+        public const int REZ_FLAG_BLOCK_GRAB_OBJECT = 128;
+        public const int REZ_FLAG_PHANTOM = 4;
+        public const int REZ_FLAG_PHYSICAL = 2;
+        public const int REZ_FLAG_TEMP = 1;
         public const int REZ_FLAGS = 1;
         public const int REZ_PARAM = 0;
         public const int REZ_PARAM_STRING = 13;
@@ -384,6 +388,13 @@ namespace Phlox.ScriptEngine
         public const int SIT_FLAG_NO_DAMAGE = 32;
         public const int SIT_FLAG_SCRIPTED_ONLY = 4;
         public const int SIT_FLAG_SIT_TARGET = 1;
+        public const int SIT_INVALID_AGENT = -4;
+        public const int SIT_INVALID_LINK = -5;
+        public const int SIT_INVALID_OBJECT = -7;
+        public const int SIT_NO_ACCESS = -6;
+        public const int SIT_NO_EXPERIENCE_PERMISSION = -2;
+        public const int SIT_NO_SIT_TARGET = -3;
+        public const int SIT_NOT_EXPERIENCE = -1;
 
         // ── SKY_* ─────────────────────────────────────────────────────────
         public const int SKY_AMBIENT = 0;

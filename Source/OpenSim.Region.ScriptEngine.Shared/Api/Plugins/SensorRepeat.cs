@@ -79,10 +79,12 @@ public class SensorRepeat
         m_CmdManager = CmdManager;
         maximumRange = CmdManager.m_ScriptEngine.Config.GetFloat("SensorMaxRange", 96.0f);
         maximumToReturn = CmdManager.m_ScriptEngine.Config.GetInt("SensorMaxResults", 32);
+        m_secondLife = ScriptResultSettings.FromConfig(CmdManager.m_ScriptEngine.ConfigSource).SecondLife;
         m_npcModule = m_CmdManager.m_ScriptEngine.World.RequestModuleInterface<INPCModule>();
     }
 
     private readonly INPCModule m_npcModule;
+    private readonly bool m_secondLife;
 
     private readonly object SenseLock = new();
 
@@ -231,6 +233,16 @@ public class SensorRepeat
             arc = (float)arc,
             host = host
         };
+        if (m_secondLife)
+        {
+            if (ScriptSensors.FindsNothing(type, range))
+                return;
+            // A script has one llSensor waiting: the next call takes the place of one not swept yet
+            lock (SenseRepeatListLock)
+                SenseRepeaters = new List<SensorInfo>(SenseRepeaters.FindAll(
+                    old => old.interval != 0 || old.itemID.NotEqual(m_itemID))) { ts };
+            return;
+        }
         AddSenseRepeater(ts);
     }
 
