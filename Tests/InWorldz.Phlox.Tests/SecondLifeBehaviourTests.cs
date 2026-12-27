@@ -443,4 +443,33 @@ public class SecondLifeBehaviourTests
             string.Join("\n", h.SaidOn.TakeLast(3)));
         Assert.Equal(["no_sensor", "end"], h.SaidOn.Where(m => m.Channel == 7).Select(m => m.Message).Take(2));
     }
+
+    /// <summary>Two questions open at once each bring their answer, and another script's answer is not this script's.</summary>
+    [Fact]
+    public void PermissionQuestions_AskedTogetherOnYEngine_AreEachAnswered()
+    {
+        using SchedulerHarness h = Harness(secondLife: false);
+        var owner = (TestClient)SceneHelpers.AddScenePresence(h.Scene, h.Prim.OwnerID).ControllingClient;
+        Rez(h, true, """
+            default
+            {
+                state_entry()
+                {
+                    llRequestPermissions(llGetOwner(), PERMISSION_TRIGGER_ANIMATION);
+                    llRequestPermissions(llGetOwner(), PERMISSION_TRACK_CAMERA);
+                    llSay(7, "asked");
+                }
+                run_time_permissions(integer p) { llSay(7, (string)p); }
+            }
+            """);
+        Assert.True(h.PumpUntil(() => h.SaidOn.Any(m => m == (7, "asked")), TimeSpan.FromSeconds(20)));
+
+        owner.FireScriptAnswer(h.Prim.UUID, UUID.Random(), 4);
+        owner.FireScriptAnswer(h.Prim.UUID, Script(h).ItemID, 16);
+        owner.FireScriptAnswer(h.Prim.UUID, Script(h).ItemID, 1024);
+
+        Assert.True(h.PumpUntil(() => h.SaidOn.Count(m => m.Channel == 7) >= 3, TimeSpan.FromSeconds(10)),
+            string.Join("\n", h.SaidOn.TakeLast(3)));
+        Assert.Equal(["asked", "16", "1024"], h.SaidOn.Where(m => m.Channel == 7).Select(m => m.Message));
+    }
 }

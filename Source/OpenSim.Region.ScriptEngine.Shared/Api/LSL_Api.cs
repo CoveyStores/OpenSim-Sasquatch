@@ -117,7 +117,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected string m_GetWallclockTimeZone = String.Empty;     // Empty: llGetWallclock uses the server's local time (not UTC)
     protected double m_timer = Util.GetTimeStamp();
     
-    protected bool m_waitingForScriptAnswer = false;
+    /// <summary>Permission questions each avatar has not answered yet. Lock it to use it.</summary>
+    private readonly Dictionary<UUID, int> m_openQuestions = new();
     protected bool m_waitingForScriptExperienceAnswer = false;
     protected bool m_automaticLinkPermission = false;
     protected int m_notecardLineReadCharsMax = 255;
@@ -5045,13 +5046,14 @@ public void llDetachFromAvatar()
             if (ownerName == String.Empty)
                 ownerName = "(hippos)";
 
-            if (!m_waitingForScriptAnswer)
+            lock (m_openQuestions)
             {
-                if (!SetOwnPermissions(agentID, 0))
+                if (m_openQuestions.Count == 0 && !SetOwnPermissions(agentID, 0))
                     return;   // the script was removed meanwhile
 
-                presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
-                m_waitingForScriptAnswer=true;
+                if (!m_openQuestions.TryGetValue(agentID, out int open))
+                    presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
+                m_openQuestions[agentID] = open + 1;
             }
 
             presence.ControllingClient.SendScriptQuestion(
@@ -5094,16 +5096,27 @@ public void llDetachFromAvatar()
 
     void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
     {
-        if (taskID != m_host.UUID)
+        if (taskID != m_host.UUID || itemID != m_item.ItemID)
             return;
 
-        client.OnScriptAnswer -= handleScriptAnswer;
-        m_waitingForScriptAnswer = false;
+        // A script may ask again before the first answer, and each question gets its own
+        lock (m_openQuestions)
+        {
+            if (!m_openQuestions.TryGetValue(client.AgentId, out int open))
+                return;
+            if (open > 1)
+                m_openQuestions[client.AgentId] = open - 1;
+            else
+            {
+                m_openQuestions.Remove(client.AgentId);
+                client.OnScriptAnswer -= handleScriptAnswer;
+            }
+        }
 
         if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
             llReleaseControls();
 
-        if (!SetOwnPermissions(null, answer))
+        if (!SetOwnPermissions(client.AgentId, answer))
             return;   // the script was removed meanwhile
 
         m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
