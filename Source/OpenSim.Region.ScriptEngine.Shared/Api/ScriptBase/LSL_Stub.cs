@@ -3068,6 +3068,30 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llClearExperience(LSL_String agentid, LSL_String experienceid)
+    {
+        m_LSL_Functions.llClearExperience(agentid, experienceid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llClearExperiencePermissions(LSL_String agentid)
+    {
+        m_LSL_Functions.llClearExperiencePermissions(agentid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetExperienceList(LSL_String agentid)
+    {
+        return m_LSL_Functions.llGetExperienceList(agentid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetExperienceKey(LSL_String experienceid)
+    {
+        return m_LSL_Functions.llSetExperienceKey(experienceid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
     {
         return m_LSL_Functions.llGetExperienceErrorMessage(error);
@@ -3277,4 +3301,7 @@ public partial class ScriptBaseClass
         return m_LSL_Functions.llGetClosestNavPoint(point, options);
     }
 
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
 }
