@@ -2652,12 +2652,6 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public LSL_Integer llGetLinkNumberOfSides(LSL_Integer link)
-    {
-        return m_LSL_Functions.llGetLinkNumberOfSides(link);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void llSetKeyframedMotion(LSL_List frames, LSL_List options)
     {
         m_LSL_Functions.llSetKeyframedMotion(frames, options);
@@ -3113,6 +3107,30 @@ public partial class ScriptBaseClass
     public void llRequestExperiencePermissions(string agent, string unused)
     {
         m_LSL_Functions.llRequestExperiencePermissions(agent, unused);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        return m_LSL_Functions.llGetEnvironment(pos, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        return m_LSL_Functions.llSetEnvironment(pos, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
+    {
+        return m_LSL_Functions.llReplaceEnvironment(pos, environment, track, dayLength, dayOffset);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
+    {
+        m_LSL_Functions.llSetGroundTexture(texture, corner);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
