@@ -179,10 +179,14 @@ public partial class XMRInstance
             using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
                 ByteArrayToSixbitStr(sb, sha.ComputeHash(scbytes));
             m_ScriptObjCodeKey = sb.ToString();
+            int keyLength = m_ScriptObjCodeKey.Length;
+            // With SecondLifeResults a list's elements run in another order, so that code has a file of its own
+            if(TypeCast.Results.SecondLife)
+                m_ScriptObjCodeKey += "_SL";
 
             // But source code can be just a sixbit string itself
             // that identifies an already existing object code file.
-            if(len - i == m_ScriptObjCodeKey.Length)
+            if(len - i == keyLength)
             {
                 for(j = len; --j >= i;)
                 {

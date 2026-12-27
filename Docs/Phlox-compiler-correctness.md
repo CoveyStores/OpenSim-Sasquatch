@@ -67,9 +67,11 @@ Global variable slots are unchanged by these fixes, so saved globals keep their 
 
 ## Behaviour left as it was
 
-- **Evaluation order.** SL evaluates operands right to left. Phlox evaluates them left to
-  right, as Halcyon did. Only expressions whose operands have side effects on each other can
-  tell the two apart.
+- **Evaluation order.** SL runs the right side of an operator before its left, and the parts of
+  a list, vector or rotation and the arguments of a call left to right. Phlox runs an operator's
+  left side first, as Halcyon did, unless `[LL-Functions] SecondLifeResults` is on. Only
+  expressions whose operands have side effects on each other can tell the two apart, and only
+  those compile differently: the bytecode of the two orders is cached under names of its own.
 - **Group-power constants (known limitation).** The `IW_POWER_*` constants are 64-bit group
   power values stored in integer slots. An LSL integer is 32 bits, so each of them loads as -1,
   as it did in Halcyon. A script cannot test these powers with them. The power checks need a

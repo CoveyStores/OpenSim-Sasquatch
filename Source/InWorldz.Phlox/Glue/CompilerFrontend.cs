@@ -50,6 +50,9 @@ namespace InWorldz.Phlox.Glue
             set { _outputAstGraph = value; }
         }
 
+        /// <summary>[LL-Functions] SecondLifeResults: <see cref="GenVisitor.RightOperandFirst"/>.</summary>
+        public bool RightOperandFirst { get; set; }
+
         public ILSLListener Listener
         {
             get { return _listener; }
@@ -259,7 +262,7 @@ namespace InWorldz.Phlox.Glue
 				
 				TemplateGroup templates = null; // ByteCodeEmitter used instead of STG	
 
-                GenVisitor gen = new GenVisitor(symtab, annotations, templates);
+                GenVisitor gen = new GenVisitor(symtab, annotations, templates) { RightOperandFirst = RightOperandFirst };
                 string bytecodeText = gen.Generate(tree);
 
                 if (_listener.HasErrors())
