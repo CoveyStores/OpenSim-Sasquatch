@@ -5905,8 +5905,8 @@ namespace Phlox.ScriptEngine
                 AssetBase asset = World.AssetService.Get(item.AssetID.ToString());
                 if (asset == null || asset.Data == null) return notRead;
                 string[] lines = PhloxNotecardCache.Card.SplitLines(StripNotecardHeader(asset.Data));
-                if (line < 0 || line >= lines.Length) return notRead;
-                return lines[line].TrimEnd('\r');
+                if (line < 0) return notRead;
+                return line < lines.Length ? lines[line].TrimEnd('\r') : "\n\n\n";   // EOF
             }
             catch { return notRead; }
         }
@@ -9225,7 +9225,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         break;
 
                     case PRIM_HEALTH:
-                        result.Add(part.Health); // SL: "Objects start with 0 health by default"
+                        result.Add(Results.Corrected ? part.Health : 0f); // SL: "Objects start with 0 health by default"
                         break;
 
                     case PRIM_COLLISION_SOUND:

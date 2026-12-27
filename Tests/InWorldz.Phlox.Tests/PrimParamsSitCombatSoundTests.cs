@@ -298,16 +298,15 @@ public class PrimParamsSitCombatSoundTests
     // ── PRIM_HEALTH ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void HealthIsAcceptedAndReadsSlsDefault()
+    public void HealthIsKeptAsSet()
     {
         using var h = new SchedulerHarness();
         Run(h,
             "llSetPrimitiveParams([PRIM_HEALTH, 75.0, PRIM_NAME, \"after\", PRIM_HEALTH, 3]); " +
             Say("got", "PRIM_HEALTH, PRIM_NAME"));
 
-        // The scene keeps no health for a prim (known limit): SL's "Objects start with 0 health by default".
         var f = Fields(h, "got=", 2);
-        Near(0f, f[0]);
+        Near(3f, f[0]);
         Assert.Equal("after", f[1]);
         Assert.Empty(Errors(h));
     }
@@ -423,7 +422,7 @@ public class PrimParamsSitCombatSoundTests
         Assert.Equal("1", f[2]);
         Near(5f, f[3]);
         Assert.Equal("0", f[4]);
-        Near(0f, f[5]);
+        Near(9f, f[5]);
         Assert.Equal("4", f[6]);          // SCRIPTED_ONLY, ALLOW_UNSIT cleared
         Assert.Equal(NullKey, f[7]);
         Near(0f, f[8]);

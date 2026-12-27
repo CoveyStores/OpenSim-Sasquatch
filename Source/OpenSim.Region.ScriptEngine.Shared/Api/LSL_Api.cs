@@ -12825,7 +12825,7 @@ public void llDetachFromAvatar()
 
                 case ScriptBaseClass.PRIM_HEALTH:
                     // SL: objects start with 0 health
-                    res.Add(new LSL_Float(part.Health));
+                    res.Add(new LSL_Float(m_results.Corrected ? part.Health : 0f));
                     break;
 
                 case ScriptBaseClass.PRIM_CLICK_ACTION:
