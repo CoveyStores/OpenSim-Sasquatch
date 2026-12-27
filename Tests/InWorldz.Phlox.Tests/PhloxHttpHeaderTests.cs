@@ -118,7 +118,7 @@ public class PhloxHttpHeaderTests
         public readonly Listener L = new();
         private readonly HttpRequestModule m_http = new();
 
-        public Rig(string userAgent = "")
+        public Rig(string userAgent = "", bool acceptAndUserAgent = true)
         {
             // The listener is on loopback, which the outbound filter refuses by default; this Except entry
             // lets these requests through as an operator's would.
@@ -127,6 +127,7 @@ public class PhloxHttpHeaderTests
                 var n = cfg.AddConfig("Network");
                 n.Set("shard", Shard);
                 n.Set("user_agent", userAgent);
+                (cfg.Configs["LL-Functions"] ?? cfg.AddConfig("LL-Functions")).Set("HttpAcceptAndUserAgent", acceptAndUserAgent);
                 n.Set("OutboundDisallowForUserScriptsExcept", "127.0.0.1:" + L.Port);
             });
             m_http.Initialise(H.Config);
@@ -217,6 +218,16 @@ public class PhloxHttpHeaderTests
         lock (r.L.Heads) Assert.Empty(r.L.Heads);
         Assert.Contains("req=", r.H.Said);
         Assert.Contains(r.H.Said, s => s.StartsWith("llHTTPRequest: " + named));
+    }
+
+    // [LL-Functions] HttpAcceptAndUserAgent = false: Phlox ignored both options before they were added.
+    [Fact]
+    public void WithoutHttpAcceptAndUserAgentBothOptionsAreIgnoredEvenWithInvalidValues()
+    {
+        using var r = new Rig("Operator/1.0", acceptAndUserAgent: false);
+        string head = r.Request("[HTTP_USER_AGENT, \"My Script/2.0\", HTTP_ACCEPT, \"text\"]");
+        Assert.Equal(new[] { "Operator/1.0" }, ValuesOf(head, "User-Agent"));
+        Assert.Empty(ValuesOf(head, "Accept"));
     }
 
     // ── a script cannot set, replace or remove them ───────────────────────────

@@ -158,6 +158,19 @@ public class ObjectRegionQueryTests
             0, 0, 0, 2, 1, (int)Material.Flesh, "", "", 0, Vector3.Zero, 1f, 0, 0 }, d.Data);
     }
 
+    // [LL-Functions] LaterObjectDetails = false: unknown, as before those flags were added. The earlier ones still answer.
+    [Fact]
+    public void LlGetObjectDetails_WithoutLaterObjectDetails_FlagsFromOmegaOnAreUnknown()
+    {
+        using var r = new ApiCallRig(cfg => (cfg.Configs["LL-Functions"] ?? cfg.AddConfig("LL-Functions")).Set("LaterObjectDetails", false));
+        ScenePresence sp = r.AddAvatar();
+
+        Assert.Equal(new object[] { r.H.Prim.Name, -1, -1, -1, -1 },
+            r.Api.llGetObjectDetails(r.H.Prim.UUID.ToString(), ApiCallRig.L(1, 29, 30, 49, 56)).Data);
+        Assert.Equal(new object[] { sp.Name, -1, -1, -1, -1 },
+            r.Api.llGetObjectDetails(sp.UUID.ToString(), ApiCallRig.L(1, 29, 30, 49, 56)).Data);
+    }
+
     [Fact]
     public void ASeatedAvatarsRootIsTheSeat()
     {

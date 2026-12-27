@@ -834,7 +834,7 @@
 
 
 [LL-Functions]
-    ;; Off, each of these keeps the results existing OpenSimulator content may rely on. On, scripts get Second Life's.
+    ;; The first four are off: that keeps the results existing OpenSimulator content may rely on. On, scripts get Second Life's.
     ;; For a region whose scripts are written for Second Life, such as a test grid.
 
     ;# {SecondLifeHash} {} {Give Second Life's llHash and md5_sha1 values on Phlox?} {true false} false
@@ -849,6 +849,34 @@
     ;# {SecondLifeOnlineStatus} {} {Tell scripts on Phlox an avatar is online even if it hides that from strangers?} {true false} false
     ;; On, llRequestAgentData's DATA_ONLINE ignores "Only friends and groups know I'm online", as Second Life does.
     ; SecondLifeOnlineStatus = false
+
+    ;; The rest are bug fixes, on by default. Turn one off only if content on the grid was written around the old result, or
+    ;; to test a script as it runs on a grid without the fix.
+
+    ;# {GoneScriptUrlNotFound} {} {Answer 404 for a script URL that was released or whose script is gone?} {true false} true
+    ;; Off, it gives an empty 200, which a caller cannot tell from the script's own answer.
+    ; GoneScriptUrlNotFound = true
+
+    ;# {HttpFailedBodyIsError} {} {Give status 499 when a web server's answer to llHTTPRequest fails or stalls part way?} {true false} true
+    ;; Off, a failed answer keeps the status it began with, such as 200, and a slow one is waited for without a time limit.
+    ; HttpFailedBodyIsError = true
+
+    ;# {HttpAcceptAndUserAgent} {} {Make llHTTPRequest's HTTP_ACCEPT and HTTP_USER_AGENT options work?} {true false} true
+    ;; Off, both are ignored, for content that gave them while they did nothing. On, an answer of a type HTTP_ACCEPT does
+    ;; not name gives status 415.
+    ; HttpAcceptAndUserAgent = true
+
+    ;# {LaterObjectDetails} {} {Let llGetObjectDetails give the details from OBJECT_OMEGA on, on Phlox?} {true false} true
+    ;; Off, OBJECT_PRIM_COUNT, OBJECT_REZZER_KEY, OBJECT_SCALE and the others give -1.
+    ; LaterObjectDetails = true
+
+    ;# {SameGroupNullKey} {} {Make llSameGroup(NULL_KEY) TRUE in an object that has no group, on YEngine?} {true false} true
+    ;; Off, it is always FALSE.
+    ; SameGroupNullKey = true
+
+    ;# {AccountLevelAvatarsOnly} {} {Give -1 for the OBJECT_ACCOUNT_LEVEL of an object, on YEngine?} {true false} true
+    ;; Off, an object gives 1, as an avatar does.
+    ; AccountLevelAvatarsOnly = true
 
 
 [ScriptsHttpRequestModule]

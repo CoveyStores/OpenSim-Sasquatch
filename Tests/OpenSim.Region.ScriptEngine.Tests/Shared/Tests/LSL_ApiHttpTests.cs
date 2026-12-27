@@ -259,6 +259,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         private sealed class StubHttp : IHttpRequestModule
         {
             public bool Throttled;
+            public bool AcceptAndUserAgent { get; init; } = true;
             public List<string> Parameters;
             public UUID MakeHttpRequest(string url, string parameters, string body) => UUID.Zero;
             public UUID StartHttpRequest(uint localID, UUID itemID, string url, List<string> parameters, Dictionary<string, string> headers, string body)
@@ -273,9 +274,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             public bool CheckAllowed(Uri url) => true;
         }
 
-        private StubHttp AddStubHttp(List<string> errors)
+        private StubHttp AddStubHttp(List<string> errors, bool acceptAndUserAgent = true)
         {
-            StubHttp http = new();
+            StubHttp http = new() { AcceptAndUserAgent = acceptAndUserAgent };
             m_scene.RegisterModuleInterface<IHttpRequestModule>(http);
             m_scene.EventManager.OnChatFromWorld += (_, chat) =>
             {
@@ -313,6 +314,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             Assert.Equal("", id);
             Assert.Null(http.Parameters);
             Assert.Single(errors);
+        }
+
+        // [LL-Functions] HttpAcceptAndUserAgent = false: the values are not looked at, as the options do nothing.
+        [Fact]
+        public void LlHTTPRequest_WithoutHttpAcceptAndUserAgent_DoesNotCheckTheirValues()
+        {
+            List<string> errors = new();
+            AddStubHttp(errors, acceptAndUserAgent: false);
+
+            string id = m_lslApi.llHTTPRequest("http://example.org/", new LSL_Types.list(
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_USER_AGENT), new LSL_Types.LSLString("My Script/2.0"),
+                new LSL_Types.LSLInteger(ScriptBaseClass.HTTP_ACCEPT), new LSL_Types.LSLString("text")), "");
+
+            Assert.True(UUID.TryParse(id, out UUID key) && !key.IsZero());
+            Assert.Empty(errors);
         }
 
         [Theory]
@@ -367,6 +383,48 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
 
             Assert.Equal(404, status);
             Assert.NotEmpty(body);
+        }
+
+        // [LL-Functions] GoneScriptUrlNotFound = false: the empty 200 from before the fix.
+        [Fact]
+        public async Task LlReleaseURL_WithoutGoneScriptUrlNotFound_IsAnsweredWithAnEmpty200()
+        {
+            m_urlModule.GoneScriptUrlNotFound = false;
+            string url = RequestUrl();
+            m_lslApi.llReleaseURL(url);
+
+            Assert.Equal((200, ""), await SendAsync(HttpMethod.Post, url, "application/json"));
+        }
+
+        [Fact]
+        public async Task LlReleaseURL_WhileARequestWaits_WithoutGoneScriptUrlNotFound_IsAnsweredWithAnEmpty200()
+        {
+            m_urlModule.GoneScriptUrlNotFound = false;
+            m_urlModule.ResponseTimeoutMs = 2000;
+            string url = RequestUrl();
+            m_engine.PostEventHook += (_, _) => m_lslApi.llReleaseURL(url);
+
+            Assert.Equal((200, ""), await SendAsync(HttpMethod.Get, url));
+        }
+
+        [Theory]
+        [InlineData(null, true)]
+        [InlineData("true", true)]
+        [InlineData("false", false)]
+        public void GoneScriptUrlNotFound_IsReadFromLlFunctions(string setting, bool expected)
+        {
+            IConfigSource config = new IniConfigSource();
+            config.AddConfig("Network").Set("ExternalHostNameForLSL", "127.0.0.1");
+            config.Configs["Network"].Set("http_listener_port", m_server.Port);
+            if (setting != null)
+                config.AddConfig("LL-Functions").Set("GoneScriptUrlNotFound", setting);
+            UrlModule module = new();
+
+            module.Initialise(config);
+            module.AddRegion(m_scene);
+
+            Assert.Equal(expected, module.GoneScriptUrlNotFound);
+            Assert.Equal(expected, m_server.GoneScriptUrlNotFound);
         }
 
         // Second Life answers a request nobody answers, and one whose URL is released while it waits, with the same 504 when

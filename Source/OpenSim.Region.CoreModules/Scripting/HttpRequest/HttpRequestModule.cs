@@ -96,8 +96,25 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
 
     #region INonSharedRegionModule Members
 
+    /// <summary>
+    /// [LL-Functions] HttpAcceptAndUserAgent, on by default: HTTP_ACCEPT and HTTP_USER_AGENT work. Off, they are ignored, for
+    /// content written while they did nothing: a response HTTP_ACCEPT does not name is then no longer refused with 415.
+    /// </summary>
+    public bool AcceptAndUserAgent { get; set; } = true;
+
+    /// <summary>
+    /// [LL-Functions] HttpFailedBodyIsError, on by default: a response whose body fails, or is not all here when the time is
+    /// up, is a failed request, status 499. Off, only the headers have a time limit, and a body that fails is delivered with
+    /// the status its headers gave.
+    /// </summary>
+    public bool FailedBodyIsError { get; set; } = true;
+
     public void Initialise(IConfigSource config)
     {
+        IConfig llFunctions = config.Configs["LL-Functions"];
+        AcceptAndUserAgent = llFunctions?.GetBoolean("HttpAcceptAndUserAgent", true) ?? true;
+        FailedBodyIsError = llFunctions?.GetBoolean("HttpFailedBodyIsError", true) ?? true;
+
         lock (m_mainLock)
         {
             // shared items
@@ -462,6 +479,9 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                         htc.HttpPragmaNoCache = (int.Parse(parameters[i + 1]) != 0);
                         break;
 
+                    case (int)HttpRequestConstants.HTTP_USER_AGENT or (int)HttpRequestConstants.HTTP_ACCEPT when !AcceptAndUserAgent:
+                        break;
+
                     case (int)HttpRequestConstants.HTTP_USER_AGENT:
                         if (!HttpRequestUserAgent.IsValid(parameters[i + 1]))
                         {
@@ -779,10 +799,11 @@ public class HttpRequestClass : IHttpServiceRequest
                 else
                     len = -1;
 
+                CancellationToken bodyDeadline = RequestModule.FailedBodyIsError ? deadline.Token : CancellationToken.None;
                 // A synchronous read takes no token: closing the response is what ends it.
                 using CancellationTokenRegistration closeAtDeadline =
-                    deadline.Token.Register(static r => ((HttpResponseMessage)r).Dispose(), responseMessage);
-                Stream resStream = responseMessage.Content.ReadAsStream(deadline.Token);
+                    bodyDeadline.Register(static r => ((HttpResponseMessage)r).Dispose(), responseMessage);
+                Stream resStream = responseMessage.Content.ReadAsStream(bodyDeadline);
                 if(resStream is not null)
                 {
                     int maxBytes =  (len < 0  || len > HttpBodyMaxLen) ? HttpBodyMaxLen : len;
@@ -817,8 +838,8 @@ public class HttpRequestClass : IHttpServiceRequest
         catch
         {
             // Don't crash on anything else. A body that failed or timed out part way is a failed request, whatever
-            // status its headers gave.
-            if (!IsRedirect)
+            // status its headers gave, unless [LL-Functions] HttpFailedBodyIsError is off.
+            if (!IsRedirect && (responseMessage is null || RequestModule.FailedBodyIsError))
                 Status = 499;
         }
         finally

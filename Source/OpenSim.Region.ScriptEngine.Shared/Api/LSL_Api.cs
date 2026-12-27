@@ -196,6 +196,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected int m_sleepMsOnGetNotecardLine = 100;
     protected string m_internalObjectHost = "lsl.opensim.local";
     protected bool m_restrictEmail = false;
+    protected bool m_sameGroupNullKey = true;
+    protected bool m_accountLevelAvatarsOnly = true;
     protected ISoundModule m_SoundModule = null;
 
     protected float m_avatarHeightCorrection = 0.2f;
@@ -552,6 +554,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
             if (lslConfig != null)
             {
                 m_restrictEmail = lslConfig.GetBoolean("RestrictEmail", m_restrictEmail);
+                m_sameGroupNullKey = lslConfig.GetBoolean("SameGroupNullKey", m_sameGroupNullKey);
+                m_accountLevelAvatarsOnly = lslConfig.GetBoolean("AccountLevelAvatarsOnly", m_accountLevelAvatarsOnly);
                 m_avatarHeightCorrection = lslConfig.GetFloat("AvatarHeightCorrection", m_avatarHeightCorrection);
                 m_useSimpleBoxesInGetBoundingBox = lslConfig.GetBoolean("UseSimpleBoxesInGetBoundingBox", m_useSimpleBoxesInGetBoundingBox);
                 m_addStatsInGetBoundingBox = lslConfig.GetBoolean("AddStatsInGetBoundingBox", m_addStatsInGetBoundingBox);
@@ -7697,9 +7701,10 @@ public void llDetachFromAvatar()
         if (!UUID.TryParse(id, out UUID uuid))
             return 0;
 
-        // SL: an object with no group is in the same group as NULL_KEY (https://wiki.secondlife.com/wiki/LlSameGroup)
+        // SL: an object with no group is in the same group as NULL_KEY (https://wiki.secondlife.com/wiki/LlSameGroup).
+        // [LL-Functions] SameGroupNullKey = false: never, as before.
         if (uuid.IsZero())
-            return m_host.ParentGroup.RootPart.GroupID.IsZero() ? 1 : 0;
+            return m_sameGroupNullKey && m_host.ParentGroup.RootPart.GroupID.IsZero() ? 1 : 0;
 
         // Check if it's a group key
         if (uuid.Equals(m_host.ParentGroup.RootPart.GroupID))
@@ -15261,14 +15266,14 @@ public void llDetachFromAvatar()
                 return string.Empty;
             }
 
-            if (flag == (int)HttpRequestConstants.HTTP_USER_AGENT &&
+            if (flag == (int)HttpRequestConstants.HTTP_USER_AGENT && httpScriptMod.AcceptAndUserAgent &&
                 !HttpRequestUserAgent.IsValid(parameters.Data[i+1].ToString()))
             {
                 Error("llHTTPRequest", HttpRequestUserAgent.InvalidMessage);
                 return string.Empty;
             }
 
-            if (flag == (int)HttpRequestConstants.HTTP_ACCEPT &&
+            if (flag == (int)HttpRequestConstants.HTTP_ACCEPT && httpScriptMod.AcceptAndUserAgent &&
                 !HttpRequestMimeType.IsValid(parameters.Data[i+1].ToString()))
             {
                 Error("llHTTPRequest", "HTTP_ACCEPT is not a valid media type");
@@ -16112,7 +16117,7 @@ public void llDetachFromAvatar()
                         ret.Add(new LSL_Integer(0));
                         break;
                     case ScriptBaseClass.OBJECT_ACCOUNT_LEVEL:
-                        ret.Add(new LSL_Integer(-1)); // SL: -1 for anything but an avatar
+                        ret.Add(new LSL_Integer(m_accountLevelAvatarsOnly ? -1 : 1)); // SL: -1 for anything but an avatar
                         break;
                     case ScriptBaseClass.OBJECT_MATERIAL:
                         ret.Add(new LSL_Integer(obj.Material));

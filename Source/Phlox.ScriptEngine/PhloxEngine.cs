@@ -184,6 +184,10 @@ namespace Phlox.ScriptEngine
         /// because it tells scripts what the avatar asked to keep from strangers.</summary>
         public bool SecondLifeOnlineStatus { get; private set; }
 
+        /// <summary>[LL-Functions] LaterObjectDetails: llGetObjectDetails knows the flags from OBJECT_OMEGA (29) on. On by
+        /// default; off, they give OBJECT_UNKNOWN_DETAIL (-1), as before, for content that tests for that.</summary>
+        public bool LaterObjectDetails { get; private set; } = true;
+
         /// <summary>
         /// Halcyon's reset throttle (LSLSystemAPI.ThrottleScriptResets): more than 5 resets of one script in one
         /// second puts it to sleep for 5 s, with a warning once an hour. [InWorldz.Phlox] ResetThrottle, default true: one of
@@ -313,6 +317,7 @@ namespace Phlox.ScriptEngine
             SecondLifeHash = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeHash", false) ?? false;
             SecondLifeUsernames = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeUsernames", false) ?? false;
             SecondLifeOnlineStatus = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeOnlineStatus", false) ?? false;
+            LaterObjectDetails = config.Configs["LL-Functions"]?.GetBoolean("LaterObjectDetails", true) ?? true;
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);

@@ -164,6 +164,9 @@ when it fails early, as SL documents; InWorldz returned at once from an early fa
 - `HTTP_USER_AGENT` is added to the operator's `[Network] user_agent`. A response whose type
   `HTTP_ACCEPT` does not name gives status 415. Without `HTTP_ACCEPT` every type is taken,
   where SL takes text and a few application types.
+  `[LL-Functions] HttpAcceptAndUserAgent = false` ignores both, as Phlox did before.
+- A response whose body fails, or is not complete at the timeout, is status 499, unless
+  `[LL-Functions] HttpFailedBodyIsError = false`.
 - The simulator's `X-SecondLife-*` headers are added after the script's own headers, so a
   script cannot forge them. A custom header beginning with `x-secondlife` is dropped.
 - Custom headers follow YEngine's rules, with its error texts: `Host`, `User-Agent`, `Referer`,
@@ -940,6 +943,8 @@ such list.
     `OBJECT_PERMS_COMBINED` return `OBJECT_UNKNOWN_DETAIL` (-1), as for an unknown code. YEngine
     is the same;
   - `OBJECT_SELECT_COUNT` is always 0, and `OBJECT_ACCOUNT_LEVEL` is 1 for every avatar.
+  - with `[LL-Functions] LaterObjectDetails = false`, every flag from `OBJECT_OMEGA` (29) on is
+    unknown (-1), as it was before.
 - `iwReverseString` reverses UTF-16 code units, as Halcyon does: a character outside the
   Basic Multilingual Plane (most emoji) comes back as two broken halves, and a combining
   accent moves in front of the letter it belonged to.

@@ -182,4 +182,10 @@ public interface IHttpRequestModule
     /// </summary>
     bool CheckThrottle(uint localID, UUID ownerID, UUID itemID) => CheckThrottle(localID, ownerID);
     bool CheckAllowed(Uri url);
+
+    /// <summary>
+    /// [LL-Functions] HttpAcceptAndUserAgent: whether HTTP_ACCEPT and HTTP_USER_AGENT do anything. When not, a script engine
+    /// leaves their values unchecked and the request goes out as if they were not given.
+    /// </summary>
+    bool AcceptAndUserAgent => true;
 }

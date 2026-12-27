@@ -40,6 +40,8 @@ namespace Phlox.ScriptEngine
         bool SecondLifeUsernames => false;
         /// <summary>[LL-Functions] SecondLifeOnlineStatus: DATA_ONLINE ignores "Only friends and groups know I'm online".</summary>
         bool SecondLifeOnlineStatus => false;
+        /// <summary>[LL-Functions] LaterObjectDetails: llGetObjectDetails knows the flags from OBJECT_OMEGA (29) on.</summary>
+        bool LaterObjectDetails => true;
         float MinTimerInterval { get; }
 
         // Halcyon's anti-abuse slowdowns, each on or off.

@@ -169,6 +169,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             TotalUrls = DefaultTotalUrls;
 
         SecondLifeHttpIn = llFunctionsConfig?.GetBoolean("SecondLifeHttpIn", false) ?? false;
+        GoneScriptUrlNotFound = llFunctionsConfig?.GetBoolean("GoneScriptUrlNotFound", true) ?? true;
 
         SecondLifeLimits = SecondLifeHttpLimitSettings.FromConfig(config);
     }
@@ -185,6 +186,31 @@ public class UrlModule : ISharedRegionModule, IUrlModule
     /// decoded values and the unanswered request gets a 500, which existing content may rely on.
     /// </summary>
     public bool SecondLifeHttpIn { get; set; }
+
+    /// <summary>
+    /// [LL-Functions] GoneScriptUrlNotFound, on by default: a URL that was released, or whose script is gone, answers 404, and
+    /// a request that was waiting when it went is answered as one the script never answered. Off, both get an empty 200, as
+    /// before the fix.
+    /// </summary>
+    public bool GoneScriptUrlNotFound
+    {
+        get => m_goneScriptUrlNotFound;
+        set
+        {
+            m_goneScriptUrlNotFound = value;
+            TellServers();
+        }
+    }
+    private bool m_goneScriptUrlNotFound = true;
+
+    /// <summary>The server answers for a URL this module no longer has, so it needs the setting too.</summary>
+    private void TellServers()
+    {
+        if (m_HttpServer is BaseHttpServer http)
+            http.GoneScriptUrlNotFound = m_goneScriptUrlNotFound;
+        if (m_HttpsServer is BaseHttpServer https)
+            https.GoneScriptUrlNotFound = m_goneScriptUrlNotFound;
+    }
 
     /// <summary>How long a request to a script's URL waits for llHTTPResponse, in milliseconds.</summary>
     public int ResponseTimeoutMs { get; set; } = 25000;
@@ -205,6 +231,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             {
                 m_HttpsServer = MainServer.Instance.GetHttpServer(m_HttpsPort);
             }
+            TellServers();
         }
 
         scene.RegisterModuleInterface<IUrlModule>(this);
@@ -557,6 +584,9 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         };
     }
 
+    /// <summary>The answer to a request whose URL went away while it waited.</summary>
+    private Hashtable UrlGone() => GoneScriptUrlNotFound ? NotAnswered() : new Hashtable();
+
     protected void RemoveUrl(UrlData data)
     {
         if (data.isSsl)
@@ -613,7 +643,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return NotAnswered();
+                return UrlGone();
         }
 
         //remove from map
@@ -673,7 +703,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (m_RequestMap)
         {
             if (!m_RequestMap.TryGetValue(requestID, out url))
-                return NotAnswered();
+                return UrlGone();
         }
 
         RequestData requestData = null;
@@ -682,7 +712,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         lock (url.requests)
         {
             if (!url.requests.TryGetValue(requestID, out requestData) || requestData == null)
-                return NotAnswered();
+                return UrlGone();
 
             // HasEvents said the script has answered or the time is up
             timeout = !requestData.requestDone;

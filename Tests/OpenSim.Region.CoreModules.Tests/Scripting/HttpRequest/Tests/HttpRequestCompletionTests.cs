@@ -209,4 +209,70 @@ public class HttpRequestCompletionTests : OpenSimTestCase
     {
         Assert.Equal(UUID.Zero, Start(Option(HttpRequestConstants.HTTP_ACCEPT), "text/plain\r\nX-Other: 1"));
     }
+
+    // [LL-Functions] HttpFailedBodyIsError = false: the status the headers gave, and no time limit on the body.
+    [Fact]
+    public void WithoutHttpFailedBodyIsError_ABodyThatIsCutOff_KeepsItsStatus()
+    {
+        m_module.FailedBodyIsError = false;
+        m_server.Responder = _ => new RecordingHttpServer.Reply { Body = "part"u8.ToArray(), ContentLength = 100 };
+
+        Assert.Equal(200, Completed(Start()).Status);
+    }
+
+    [Fact]
+    public void WithoutHttpFailedBodyIsError_ALateBody_IsWaitedFor()
+    {
+        m_module.FailedBodyIsError = false;
+        m_server.Responder = _ => new RecordingHttpServer.Reply { Body = "late"u8.ToArray(), BodyDelayMilliseconds = 2 * TimeoutMs };
+
+        IHttpServiceRequest done = Completed(Start());
+
+        Assert.Equal((200, "late"), (done.Status, done.ResponseBody));
+    }
+
+    [Fact]
+    public void WithoutHttpFailedBodyIsError_ARequestThatNeverGotAnAnswer_IsStill499()
+    {
+        m_module.FailedBodyIsError = false;
+
+        Assert.Equal(499, Completed(Start(Option(HttpRequestConstants.HTTP_METHOD), "NOT A METHOD")).Status);
+    }
+
+    // [LL-Functions] HttpAcceptAndUserAgent = false: the options do nothing, even with values that would be refused.
+    [Fact]
+    public void WithoutHttpAcceptAndUserAgent_BothOptionsAreIgnored()
+    {
+        m_module.AcceptAndUserAgent = false;
+        m_server.Responder = _ => new RecordingHttpServer.Reply { Body = "body"u8.ToArray(), ContentType = "text/html" };
+
+        IHttpServiceRequest done = Completed(Start(new Dictionary<string, string> { ["User-Agent"] = "Simulator/1.0" },
+            Option(HttpRequestConstants.HTTP_USER_AGENT), "My Script/2.0", Option(HttpRequestConstants.HTTP_ACCEPT), "application/json"));
+
+        Assert.Equal((200, "body"), (done.Status, done.ResponseBody));
+        Assert.Equal("User-Agent: Simulator/1.0", HeaderSent("User-Agent"));
+        Assert.Null(HeaderSent("Accept"));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void TheFixesSettings_AreReadFromLlFunctions(string? setting, bool expected)
+    {
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("Startup");
+        config.AddConfig("Network");
+        if (setting is not null)
+        {
+            IConfig llFunctions = config.AddConfig("LL-Functions");
+            llFunctions.Set("HttpAcceptAndUserAgent", setting);
+            llFunctions.Set("HttpFailedBodyIsError", setting);
+        }
+        HttpRequestModule module = new();
+
+        module.Initialise(config);
+
+        Assert.Equal((expected, expected), (module.AcceptAndUserAgent, module.FailedBodyIsError));
+    }
 }

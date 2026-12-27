@@ -11495,6 +11495,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             foreach (object param in parms.Data)
             {
                 int p; try { p = Convert.ToInt32(param); } catch { continue; }
+                p = KnownDetail(p);
                 switch (p)
                 {
                     case OBJECT_NAME:     ret.Add(part.Name); break;
@@ -11581,6 +11582,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             return new LSLList(ret);
         }
 
+        /// <summary>
+        /// The flag to answer for. With [LL-Functions] LaterObjectDetails off, one from OBJECT_OMEGA to OBJECT_VOLUME_DETECT is
+        /// unknown, as Phlox had it before.
+        /// </summary>
+        private int KnownDetail(int flag) =>
+            flag is >= OBJECT_OMEGA and <= OBJECT_VOLUME_DETECT && m_ScriptEngine is { LaterObjectDetails: false } ? OBJECT_UNKNOWN_DETAIL : flag;
+
         private static int AnimatedAttachments(ScenePresence sp) =>
             sp.GetAttachments().Count(x => x.RootPart.Shape.MeshFlagEntry);
 
@@ -11590,6 +11598,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             foreach (object param in parms.Data)
             {
                 int p; try { p = Convert.ToInt32(param); } catch { continue; }
+                p = KnownDetail(p);
                 switch (p)
                 {
                     case OBJECT_NAME:     ret.Add(sp.Name); break;
@@ -15015,13 +15024,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     ScriptSleep(1000);
                     return string.Empty;
                 }
-                if (option == (int)HttpRequestConstants.HTTP_USER_AGENT && !HttpRequestUserAgent.IsValid(value))
+                if (option == (int)HttpRequestConstants.HTTP_USER_AGENT && httpMod.AcceptAndUserAgent && !HttpRequestUserAgent.IsValid(value))
                 {
                     YEngineError("llHTTPRequest", HttpRequestUserAgent.InvalidMessage);
                     ScriptSleep(1000);
                     return string.Empty;
                 }
-                if (option == (int)HttpRequestConstants.HTTP_ACCEPT && !HttpRequestMimeType.IsValid(value))
+                if (option == (int)HttpRequestConstants.HTTP_ACCEPT && httpMod.AcceptAndUserAgent && !HttpRequestMimeType.IsValid(value))
                 {
                     YEngineError("llHTTPRequest", "HTTP_ACCEPT is not a valid media type");
                     ScriptSleep(1000);

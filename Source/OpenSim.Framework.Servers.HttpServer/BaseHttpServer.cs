@@ -586,7 +586,7 @@ public class BaseHttpServer : IHttpServer
                 }
                 psreq = null;
             }
-            else if (IsScriptUrlPath(request.UriPath))
+            else if (GoneScriptUrlNotFound && IsScriptUrlPath(request.UriPath))
             {
                 // No poll handler, so the script that had this URL released it or is gone. HandleRequest would answer an
                 // empty 200 for most content types; SL answers 404.
@@ -1064,6 +1064,12 @@ public class BaseHttpServer : IHttpServer
         streamHandler = null;
         return false;
     }
+
+    /// <summary>
+    /// [LL-Functions] GoneScriptUrlNotFound, set by UrlModule: a request to a script URL nobody has any more is answered 404.
+    /// Off, it goes to the other handlers, which give an empty 200 for most content types.
+    /// </summary>
+    public bool GoneScriptUrlNotFound { get; set; } = true;
 
     /// <summary>Is this the path of an llRequestURL or llRequestSecureURL URL (UrlModule)?</summary>
     private static bool IsScriptUrlPath(string path)
