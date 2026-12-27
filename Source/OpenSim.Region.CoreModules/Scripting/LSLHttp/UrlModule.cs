@@ -320,6 +320,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                 = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, ResponseTimeoutMs);
 
             m_HttpServer.AddPollServiceHTTPHandlerVarPath(args);
+            RegisteredScriptEndpoints.Register((int)m_HttpServer.Port, false, urlcode.ToString());
 
             //m_log.LogDebug(
             //    "[URL MODULE]: Set up incoming request url {0} for {1} in {2} {3}",
@@ -387,6 +388,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
             PollServiceEventArgs args = new(HttpRequestHandler, uri, HasEvents, GetEvents, NoEvents, Drop, urlcode, ResponseTimeoutMs);
             m_HttpsServer.AddPollServiceHTTPHandlerVarPath(args);
+            RegisteredScriptEndpoints.Register((int)m_HttpsServer.Port, true, urlcode.ToString());
 
             //m_log.LogDebug(
             //    "[URL MODULE]: Set up incoming secure request url {0} for {1} in {2} {3}",
@@ -601,9 +603,15 @@ public class UrlModule : ISharedRegionModule, IUrlModule
     protected void RemoveUrl(UrlData data)
     {
         if (data.isSsl)
+        {
             m_HttpsServer.RemovePollServiceHTTPHandler("", "/lslhttps/"+data.urlcode.ToString());
+            RegisteredScriptEndpoints.Unregister((int)m_HttpsServer.Port, true, data.urlcode.ToString());
+        }
         else
+        {
             m_HttpServer.RemovePollServiceHTTPHandler("", "/lslhttp/"+data.urlcode.ToString());
+            RegisteredScriptEndpoints.Unregister((int)m_HttpServer.Port, false, data.urlcode.ToString());
+        }
 
         if(m_countsPerSOG.TryGetValue(data.groupID, out int count))
         {

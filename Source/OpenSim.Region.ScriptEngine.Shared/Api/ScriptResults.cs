@@ -456,8 +456,8 @@ public static class ScriptResults
     public static object[] CombatAndPermissionDetails(int flag, SceneObjectPart part, ScenePresence avatar) => flag switch
     {
         50 => [avatar?.Health ?? part.Health],
-        51 => [avatar is null ? Math.Max(0f, part.ParentGroup.Damage) : 0f],
-        52 => [0],   // DAMAGE_TYPE_GENERIC: the scene keeps no type
+        51 => [avatar is null ? part.ParentGroup.Damage : 0f],
+        52 => [avatar is null ? part.ParentGroup.RootPart.DamageType : 0],
         53 or 54 when avatar is not null => [int.MaxValue, int.MaxValue, 0, 0, 0],
         53 or 54 => [.. new[] { 0, 1, 2, 3, 4 }.Select(kind =>
             (object)SecondLifePermissions(part, null, false, flag == 54 ? kind | 16 : kind))],

@@ -1078,6 +1078,11 @@ private static string ConvToString(object o)
 								Shim_iwSetWeather,                     //985
 								Shim_iwGetWeather,                     //986
 								Shim_osGetEconomyModule,               //987
+								Shim_llClearExperience,                //988
+								Shim_llClearExperiencePermissions,     //989
+								Shim_llGetExperienceList,              //990
+								Shim_llSetExperienceKey,               //991
+								Shim_llSetGroundTextureChanges,        //992
         };
 
         /// <summary>
@@ -7055,7 +7060,8 @@ private static string ConvToString(object o)
             LSLList p2 = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
             string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
-            self._systemAPI.llOpenFloater(p0, p1, p2);
+            int ret = self._systemAPI.llOpenFloater(p0, p1, p2);
+            self._interpreter.ScriptState.Operands.Push(ConvToLSLType(ret));
         }
 		static private void Shim_llCloseFloater(SyscallShim self)
         {
@@ -7568,6 +7574,11 @@ private static string ConvToString(object o)
             string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             Defer(self, "osSetScriptEngine", new object[] { p0, p1 }, () => ConvToLSLType(self._systemAPI.osSetScriptEngine(p0, p1)), 0, false);
+        }
+        static private void Shim_llSetGroundTextureChanges(SyscallShim self)
+        {
+            LSLList p0 = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "llSetGroundTexture", new object[] { p0 }, () => ConvToLSLType(self._systemAPI.llSetGroundTexture(p0)), 0, false);
         }
         static private void Shim_llTransferOwnershipFlags(SyscallShim self)
         {
@@ -9241,6 +9252,27 @@ private static string ConvToString(object o)
         {
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             Defer(self, "llGetExperienceDetails", new object[] { p0 }, () => ConvToLSLType(self._systemAPI.llGetExperienceDetails(p0)), new LSLList(), false);
+        }
+		static private void Shim_llClearExperience(SyscallShim self)
+        {
+            string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "llClearExperience", new object[] { p0, p1 }, () => { self._systemAPI.llClearExperience(p0, p1); return null; }, null, true);
+        }
+		static private void Shim_llClearExperiencePermissions(SyscallShim self)
+        {
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "llClearExperiencePermissions", new object[] { p0 }, () => { self._systemAPI.llClearExperiencePermissions(p0); return null; }, null, true);
+        }
+		static private void Shim_llGetExperienceList(SyscallShim self)
+        {
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "llGetExperienceList", new object[] { p0 }, () => ConvToLSLType(self._systemAPI.llGetExperienceList(p0)), new LSLList(), false);
+        }
+		static private void Shim_llSetExperienceKey(SyscallShim self)
+        {
+            string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "llSetExperienceKey", new object[] { p0 }, () => ConvToLSLType(self._systemAPI.llSetExperienceKey(p0)), 0, false);
         }
 
 		// ── Phase 33: 5 new shim methods (662–666) ──

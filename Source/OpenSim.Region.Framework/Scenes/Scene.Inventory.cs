@@ -2265,28 +2265,45 @@ public partial class Scene
         InventoryFolderBase newFolder = new(newFolderID, category, destID, -1, rootFolder.ID, rootFolder.Version);
         InventoryService.AddFolder(newFolder);
 
-        foreach (UUID itemID in items)
-        {
-            InventoryItemBase agentItem = CreateAgentInventoryItemFromTask(destID, host, itemID, out string message);
-            if (agentItem is not null)
-            {
-                agentItem.Folder = newFolderID;
-                AddInventoryItem(agentItem);
-                RemoveNonCopyTaskItemFromPrim(host, itemID);
-            }
-            else
-            {
-                remoteClient.SendAgentAlertMessage(message, false);
-            }
-        }
-
-        if(sendUpdates)
+        MoveTaskInventoryItemsToFolder(destID, newFolderID, host, items, remoteClient);
+        if (sendUpdates)
         {
             SendInventoryUpdate(remoteClient, rootFolder, true, false);
             SendInventoryUpdate(remoteClient, newFolder, false, true);
         }
 
         return newFolderID;
+    }
+
+    /// <summary>
+    /// Move task inventory items into an existing folder in an avatar's inventory.
+    /// </summary>
+    /// <returns>How many items were delivered; a no-copy source item is
+    /// removed only after its copy was added.</returns>
+    public int MoveTaskInventoryItemsToFolder(UUID destID, UUID folderID, SceneObjectPart host, List<UUID> items, IClientAPI remoteClient = null)
+    {
+        if (remoteClient is null && TryGetScenePresence(destID, out ScenePresence avatar))
+            remoteClient = avatar.ControllingClient;
+
+        int delivered = 0;
+        foreach (UUID itemID in items)
+        {
+            InventoryItemBase agentItem = CreateAgentInventoryItemFromTask(destID, host, itemID, out string message);
+            if (agentItem is not null)
+            {
+                agentItem.Folder = folderID;
+                if (AddInventoryItem(agentItem))
+                {
+                    delivered++;
+                    RemoveNonCopyTaskItemFromPrim(host, itemID);
+                }
+            }
+            else if (remoteClient is not null)
+            {
+                remoteClient.SendAgentAlertMessage(message, false);
+            }
+        }
+        return delivered;
     }
 
     /// <summary>
@@ -3370,7 +3387,8 @@ public partial class Scene
 
     public virtual List<SceneObjectGroup> RezObject(SceneObjectPart sourcePart, TaskInventoryItem item,
             UUID newowner, UUID newgroup,
-            Vector3 pos, Quaternion? rot, Vector3 vel, int param, bool atRoot, bool rezSelected, bool humanRez)
+            Vector3 pos, Quaternion? rot, Vector3 vel, int param, bool atRoot, bool rezSelected, bool humanRez,
+            Action<SceneObjectGroup> prepare = null)
     {
         if (item is null)
             return null;
@@ -3470,6 +3488,7 @@ public partial class Scene
 
             group.RezzerID = rezzerID;
             group.RezStringParameter = null;
+            prepare?.Invoke(group);   // before the object is in the scene and its scripts run
 
             // llSetStatus: an object rezzed by a script is deleted when it goes off world, unless the script clears
             // STATUS_DIE_AT_EDGE. Not the stored flag: that also acts at a crossing into a neighbouring region.

@@ -710,6 +710,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetLinkNumberOfSides(LSL_Integer link)
+    {
+        return m_LSL_Functions.llGetLinkNumberOfSides(link);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llGetListEntryType(LSL_List src, int index)
     {
         return m_LSL_Functions.llGetListEntryType(src, index);
@@ -764,6 +770,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llFindNotecardTextCount(string name, string pattern, LSL_List options)
+    {
+        return m_LSL_Functions.llFindNotecardTextCount(name, pattern, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Key llGetNumberOfNotecardLines(string name)
     {
         return m_LSL_Functions.llGetNumberOfNotecardLines(name);
@@ -773,6 +785,11 @@ public partial class ScriptBaseClass
     public LSL_String llGetNotecardLineSync(string name, int line)
     {
         return m_LSL_Functions.llGetNotecardLineSync(name, line);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llFindNotecardTextSync(string name, string pattern, int start, int count, LSL_List options)
+    {
+            return m_LSL_Functions.llFindNotecardTextSync(name, pattern, start, count, options);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -851,6 +868,12 @@ public partial class ScriptBaseClass
     public LSL_Integer llGetParcelFlags(LSL_Vector pos)
     {
         return m_LSL_Functions.llGetParcelFlags(pos);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetParcelForSale(LSL_Integer forSale, LSL_List options)
+    {
+        return m_LSL_Functions.llSetParcelForSale(forSale, options);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1044,6 +1067,11 @@ public partial class ScriptBaseClass
     {
         return m_LSL_Functions.llGetTimeOfDay();
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Float llGetRegionTimeOfDay()
+    {
+            return m_LSL_Functions.llGetRegionTimeOfDay();
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_String llGetTimestamp()
@@ -1061,6 +1089,15 @@ public partial class ScriptBaseClass
     public LSL_Integer llGetUnixTime()
     {
         return m_LSL_Functions.llGetUnixTime();
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetLocalTime()
+    {
+        return m_LSL_Functions.llGetLocalTime();
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetGroundTexture(LSL_Integer corner)
+    {
+        return m_LSL_Functions.llGetGroundTexture(corner);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1085,6 +1122,17 @@ public partial class ScriptBaseClass
     public void llGiveInventoryList(LSL_Key destination, LSL_String category, LSL_List inventory)
     {
         m_LSL_Functions.llGiveInventoryList(destination, category, inventory);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGiveAgentInventory(LSL_Key agent, LSL_String folder, LSL_List inventory, LSL_List options)
+    {
+            return m_LSL_Functions.llGiveAgentInventory(agent, folder, inventory, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llTransferOwnership(LSL_Key agentId, LSL_Integer flags, LSL_List options)
+    {
+        return m_LSL_Functions.llTransferOwnership(agentId, flags, options);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1343,6 +1391,18 @@ public partial class ScriptBaseClass
     public void llLoadURL(string avatar_id, string message, string url)
     {
         m_LSL_Functions.llLoadURL(avatar_id, message, url);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetStaticPath(LSL_Vector startPos, LSL_Vector endPos, LSL_Float radius, LSL_List parameters)
+    {
+        return m_LSL_Functions.llGetStaticPath(startPos, endPos, radius, parameters);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llOpenFloater(LSL_String floaterName, LSL_String url, LSL_List paramList)
+    {
+        return m_LSL_Functions.llOpenFloater(floaterName, url, paramList);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1973,6 +2033,39 @@ public partial class ScriptBaseClass
     public LSL_Float llGetHealth(LSL_String key)
     {
         return m_LSL_Functions.llGetHealth(key);
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llSetHealth(LSL_String id, LSL_Float health)
+    {
+        m_LSL_Functions.llSetHealth(id, health);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Rotation llGetAgentRot()
+    {
+        return m_LSL_Functions.llGetAgentRot();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
+    {
+        m_LSL_Functions.llDamage(target, amount, damageType);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
+    {
+        m_LSL_Functions.llAdjustDamage(number, newDamage);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llDetectedDamage(LSL_Integer number)
+    {
+        return m_LSL_Functions.llDetectedDamage(number);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llDetectedRezzer(LSL_Integer number)
+    {
+        return m_LSL_Functions.llDetectedRezzer(number);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2046,6 +2139,11 @@ public partial class ScriptBaseClass
     {
         m_LSL_Functions.llSetLocalRot(rot);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags)
+    {
+            m_LSL_Functions.llSetAgentRot(rot, flags);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llSetMemoryLimit(LSL_Integer limit)
@@ -2081,6 +2179,10 @@ public partial class ScriptBaseClass
     public void llSetPayPrice(int price, LSL_List quick_pay_buttons)
     {
         m_LSL_Functions.llSetPayPrice(price, quick_pay_buttons);
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetPayPrice()
+    {
+        return m_LSL_Functions.llGetPayPrice();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2201,6 +2303,10 @@ public partial class ScriptBaseClass
     public void llSetVehicleFlags(int flags)
     {
         m_LSL_Functions.llSetVehicleFlags(flags);
+    }    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetVehicleFlags()
+    {
+        return m_LSL_Functions.llGetVehicleFlags();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2558,12 +2664,6 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public LSL_Integer llGetLinkNumberOfSides(LSL_Integer link)
-    {
-        return m_LSL_Functions.llGetLinkNumberOfSides(link);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void llSetKeyframedMotion(LSL_List frames, LSL_List options)
     {
         m_LSL_Functions.llSetKeyframedMotion(frames, options);
@@ -2774,6 +2874,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Vector llSRGB2Linear(LSL_Vector src)
+    {
+        return m_LSL_Functions.llSRGB2Linear(src);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void llLinksetDataReset()
     {
         m_LSL_Functions.llLinksetDataReset();
@@ -2886,6 +2992,16 @@ public partial class ScriptBaseClass
     {
         return m_LSL_Functions.llHMAC(private_key, message, algo);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llSignRSA(LSL_String private_key, LSL_String msg, LSL_String algorithm)
+    {
+            return m_LSL_Functions.llSignRSA(private_key, msg, algorithm);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llVerifyRSA(LSL_String public_key, LSL_String msg, LSL_String signature, LSL_String algorithm)
+    {
+            return m_LSL_Functions.llVerifyRSA(public_key, msg, signature, algorithm);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_String llComputeHash(LSL_String message, LSL_String algo)
@@ -2925,5 +3041,281 @@ public partial class ScriptBaseClass
     public void llSetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face, LSL_List options)
     {
         m_LSL_Functions.llSetLinkGLTFOverrides(link, face, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llAgentInExperience(string agent)
+    {
+        return m_LSL_Functions.llAgentInExperience(agent);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llCastRayV3(LSL_Vector start, LSL_Vector end, LSL_List options)
+    {
+        return m_LSL_Functions.llCastRayV3(start, end, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llCreateKeyValue(string key, string value)
+    {
+        return m_LSL_Functions.llCreateKeyValue(key, value);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llDataSizeKeyValue()
+    {
+        return m_LSL_Functions.llDataSizeKeyValue();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llDeleteKeyValue(string key)
+    {
+        return m_LSL_Functions.llDeleteKeyValue(key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetExperienceDetails(string experience_key)
+    {
+        return m_LSL_Functions.llGetExperienceDetails(experience_key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llClearExperience(LSL_String agentid, LSL_String experienceid)
+    {
+        m_LSL_Functions.llClearExperience(agentid, experienceid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llClearExperiencePermissions(LSL_String agentid)
+    {
+        m_LSL_Functions.llClearExperiencePermissions(agentid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetExperienceList(LSL_String agentid)
+    {
+        return m_LSL_Functions.llGetExperienceList(agentid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetExperienceKey(LSL_String experienceid)
+    {
+        return m_LSL_Functions.llSetExperienceKey(experienceid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
+    {
+        return m_LSL_Functions.llGetExperienceErrorMessage(error);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetStartString()
+    {
+        return m_LSL_Functions.llGetStartString();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llKeyCountKeyValue()
+    {
+        return m_LSL_Functions.llKeyCountKeyValue();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llKeysKeyValue(LSL_Integer first, LSL_Integer count)
+    {
+        return m_LSL_Functions.llKeysKeyValue(first, count);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llReadKeyValue(string key)
+    {
+        return m_LSL_Functions.llReadKeyValue(key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReplaceAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_String environment)
+    {
+        return m_LSL_Functions.llReplaceAgentEnvironment(agent_id, transition, environment);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llRequestExperiencePermissions(string agent, string unused)
+    {
+        m_LSL_Functions.llRequestExperiencePermissions(agent, unused);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        return m_LSL_Functions.llGetEnvironment(pos, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        return m_LSL_Functions.llSetEnvironment(pos, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
+    {
+        return m_LSL_Functions.llReplaceEnvironment(pos, environment, track, dayLength, dayOffset);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
+    {
+        m_LSL_Functions.llSetGroundTexture(texture, corner);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetGroundTexture(LSL_List changes)
+    {
+        return m_LSL_Functions.llSetGroundTexture(changes);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
+    {
+        return m_LSL_Functions.llSetAgentEnvironment(agent_id, transition, param_list);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSitOnLink(string agent, LSL_Integer link)
+    {
+        return m_LSL_Functions.llSitOnLink(agent, link);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Key llUpdateKeyValue(string key, string value, LSL_Integer check, string original)
+    {
+        return m_LSL_Functions.llUpdateKeyValue(key, value, check, original);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Vector llGetRegionLightDir()
+    {
+        return m_LSL_Functions.llGetRegionLightDir();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetGameControlMode(LSL_String id)
+    {
+        return m_LSL_Functions.llGetGameControlMode(id);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetGameControlModeAxes(LSL_String id)
+    {
+        return m_LSL_Functions.llGetGameControlModeAxes(id);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llGetGameControlModeButtons(LSL_String id)
+    {
+        return m_LSL_Functions.llGetGameControlModeButtons(id);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value)
+    {
+        return m_LSL_Functions.llCreateKeyValueSL(key, value);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llReadKeyValueSL(LSL_String key)
+    {
+        return m_LSL_Functions.llReadKeyValueSL(key);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check)
+    {
+        return m_LSL_Functions.llUpdateKeyValueSL(key, value, check);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llClearKeyValue()
+    {
+        return m_LSL_Functions.llClearKeyValue();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList)
+    {
+        return m_LSL_Functions.llGetMaterialOverride(face, paramList);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face)
+    {
+        return m_LSL_Functions.llGetLinkGLTFOverrides(link, face);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llCreateCharacter(LSL_List options)
+    {
+        m_LSL_Functions.llCreateCharacter(options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llDeleteCharacter()
+    {
+        m_LSL_Functions.llDeleteCharacter();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llNavigateTo(LSL_Vector pos, LSL_List options)
+    {
+        m_LSL_Functions.llNavigateTo(pos, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llUpdateCharacter(LSL_List options)
+    {
+        m_LSL_Functions.llUpdateCharacter(options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llPursue(LSL_Key targetID, LSL_List options)
+    {
+        m_LSL_Functions.llPursue(targetID, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llEvade(LSL_Key targetID, LSL_List options)
+    {
+        m_LSL_Functions.llEvade(targetID, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options)
+    {
+        m_LSL_Functions.llFleeFrom(source, distance, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options)
+    {
+        m_LSL_Functions.llWanderWithin(origin, distances, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llPatrolPoints(LSL_List points, LSL_List options)
+    {
+        m_LSL_Functions.llPatrolPoints(points, options);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
+    {
+        m_LSL_Functions.llExecCharacterCmd(command, parameters);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
+    {
+        return m_LSL_Functions.llGetClosestNavPoint(point, options);
     }
 }

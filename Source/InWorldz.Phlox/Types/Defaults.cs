@@ -3995,7 +3995,7 @@ namespace InWorldz.Phlox.Types
                 FunctionName = "llHMAC",
                 ReturnType = VarType.String,
                 ParamTypes = new VarType[] {VarType.String, VarType.String, VarType.String},
-                ParamNames = new string[] {"msg", "privateKey", "algorithm"},
+                ParamNames = new string[] {"privateKey", "msg", "algorithm"},
                 TableIndex = 566
             }},
             {"llSHA256String", new FunctionSig {
@@ -4509,7 +4509,7 @@ namespace InWorldz.Phlox.Types
             }},
             {"llOpenFloater", new FunctionSig {
                 FunctionName = "llOpenFloater",
-                ReturnType = VarType.Void,
+                ReturnType = VarType.Integer,
                 ParamTypes = new VarType[] { VarType.String, VarType.String, VarType.List },
                 ParamNames = new string[] { "name", "url", "params" },
                 TableIndex = 638
@@ -7019,6 +7019,41 @@ namespace InWorldz.Phlox.Types
                 ParamTypes = new VarType[] { VarType.String, VarType.String },
                 ParamNames = new string[] { "scriptName", "target" },
                 TableIndex = 984
+            }},
+            {"llClearExperience", new FunctionSig {
+                FunctionName = "llClearExperience",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.String, VarType.String },
+                ParamNames = new string[] { "agentid", "experienceid" },
+                TableIndex = 988
+            }},
+            {"llClearExperiencePermissions", new FunctionSig {
+                FunctionName = "llClearExperiencePermissions",
+                ReturnType = VarType.Void,
+                ParamTypes = new VarType[] { VarType.String },
+                ParamNames = new string[] { "agentid" },
+                TableIndex = 989
+            }},
+            {"llGetExperienceList", new FunctionSig {
+                FunctionName = "llGetExperienceList",
+                ReturnType = VarType.List,
+                ParamTypes = new VarType[] { VarType.String },
+                ParamNames = new string[] { "agentid" },
+                TableIndex = 990
+            }},
+            {"llSetExperienceKey", new FunctionSig {
+                FunctionName = "llSetExperienceKey",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.String },
+                ParamNames = new string[] { "experienceid" },
+                TableIndex = 991
+            }},
+            {"llSetGroundTexture__1", new FunctionSig {
+                FunctionName = "llSetGroundTexture",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.List },
+                ParamNames = new string[] { "changes" },
+                TableIndex = 992
             }},
          };
 

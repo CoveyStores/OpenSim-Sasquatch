@@ -10,7 +10,7 @@
  * function body never carries a bare number (or a private copy) that can drift from the compiler's
  * table. LSLSystemAPI.cs reaches them through "using static". SlConstTests.SlConstMatchesTable pins
  * every field here against InWorldz.Phlox.Compiler.DefaultConstants.Constants, and
- * SlConstantsTests.SlConstantsMatchLL pins that table against SL's own (lsl-definitions @ 10741b9).
+ * SlConstantsTests.SlConstantsMatchLL pins that table against SL's own (lsl-definitions @ 680dd39).
  *
  * The names and values are Second Life's, as published in secondlife/lsl-definitions (MIT licence; the
  * holder is Linden Research, Inc.; see ThirdPartyLicenses/lsl-definitions.txt).
@@ -243,6 +243,9 @@ namespace Phlox.ScriptEngine
         public const int PRIM_GLTF_METALLIC_ROUGHNESS = 47;
         public const int PRIM_GLTF_NORMAL = 45;
         public const int PRIM_HEALTH = 52;
+        public const int OBJECT_HEALTH = 50;
+        public const int OBJECT_DAMAGE = 51;
+        public const int OBJECT_DAMAGE_TYPE = 52;
         public const int PRIM_HOLE_DEFAULT = 0;
         public const int PRIM_LINK_TARGET = 34;
         public const int PRIM_MATERIAL = 2;

@@ -973,7 +973,7 @@ namespace InWorldz.Phlox.Glue
         LSLList llList2ListSlice(LSLList src, int start, int end, int stride, int slice_index);
         LSLList llSortListStrided(LSLList src, int stride, int stride_index, int ascending);
         int llListFindListNext(LSLList src, LSLList test, int ofs);
-        string llHMAC(string msg, string privateKey, string algorithm);
+        string llHMAC(string privateKey, string msg, string algorithm);
         string llSHA256String(string src, int nonce);
         void llLinkPlaySound(int link, string sound, float volume, int flags);
 
@@ -1069,7 +1069,7 @@ namespace InWorldz.Phlox.Glue
         // ── Tier 8: Remaining SL Gaps ──
         string llGetExperienceErrorMessage(int error);
         void llSetAgentRot(Quaternion rot, int relative);
-        void llOpenFloater(string name, string url, LSLList paramList);
+        int llOpenFloater(string name, string url, LSLList paramList);
         void llCloseFloater(string name);
         int llSitOnLink(string agentID, int link);
         string llRezObjectWithParams(string inventory, LSLList paramList);
@@ -1086,6 +1086,7 @@ namespace InWorldz.Phlox.Glue
         void llMapBeacon(string agent, string text, Vector3 color);
         string llGetStartString();
         void llSetGroundTexture(string texture, int corner);
+        int llSetGroundTexture(LSLList changes);
         void llTargetedEmail(int targetType, string address, string subject, string message);
 
         // ---- SL names and arities. Older spellings above stay as aliases. ----
@@ -1103,6 +1104,10 @@ namespace InWorldz.Phlox.Glue
         void llRequestExperiencePermissions(string agent, string name);
         int llAgentInExperience(string agent);
         LSLList llGetExperienceDetails(string experienceId);
+        void llClearExperience(string agentid, string experienceid);
+        void llClearExperiencePermissions(string agentid);
+        LSLList llGetExperienceList(string agentid);
+        int llSetExperienceKey(string experienceid);
 
         // ── Phase 33: 5 new functions (TableIndex 662–666) ──
         LSLList llGetPayPrice();

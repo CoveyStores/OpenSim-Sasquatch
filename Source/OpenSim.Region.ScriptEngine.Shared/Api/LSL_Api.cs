@@ -202,6 +202,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
     /// <summary>[LL-Functions] CorrectedResults and SecondLifeResults.</summary>
     protected ScriptResultSettings m_results = ScriptResultSettings.Default;
     private int m_maxListensPerScript = 65;
+    protected bool m_secondLifeHmac = false;
     protected ISoundModule m_SoundModule = null;
 
     protected float m_avatarHeightCorrection = 0.2f;
@@ -399,26 +400,37 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (World.ExperienceModule == null)
             return false;
 
-        if (World.RegionInfo.EstateSettings.KeyExperiences.Contains(experience))
-            return true;
+        EstateSettings estate = World.RegionInfo.EstateSettings;
 
-        if (World.RegionInfo.EstateSettings.AllowedExperiences.Contains(experience))
-            return true;
-
-        var land = World.LandChannel?.GetLandObject(pos);
-        if (land?.LandData?.ParcelAccessList is null)
+        // Block wins over every allow, at both estate and parcel scope (Phlox parity).
+        if (estate.BlockedExperiences.Contains(experience))
             return false;
 
-        int idx = land.LandData.ParcelAccessList.FindIndex(
-                        delegate (LandAccessEntry e)
-                        {
-                            // It's not actually an AgentID
-                            if (e.AgentID == experience && (uint)e.Flags == 8u /*AccessList.Allowed*/) // todo: replace with AccessList.Allowed
-                                return true;
-                            return false;
-                        });
+        LandData data = World.LandChannel?.GetLandObject(pos)?.LandData;
+        if (data?.BlockedExperiences.Contains(experience) == true)
+            return false;
 
-        return idx != -1;
+        if (estate.KeyExperiences.Contains(experience))
+            return true;
+
+        if (estate.AllowedExperiences.Contains(experience))
+            return true;
+
+        if (data is null)
+            return false;
+
+        if (data.AllowedExperiences.Contains(experience))
+            return true;
+
+        // Legacy flag-8 ParcelAccessList entries written before the lists moved onto LandData.
+        foreach (LandAccessEntry e in data.ParcelAccessList)
+        {
+            // It's not actually an AgentID
+            if (e.AgentID == experience && (uint)e.Flags == 8u /*AccessList.Allowed*/)
+                return true;
+        }
+
+        return false;
     }
 
     private void SendExperienceEvent(ExperienceEvent action)
@@ -562,6 +574,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
                 m_restrictEmail = lslConfig.GetBoolean("RestrictEmail", m_restrictEmail);
                 m_sameGroupNullKey = lslConfig.GetBoolean("SameGroupNullKey", m_sameGroupNullKey);
                 m_accountLevelAvatarsOnly = lslConfig.GetBoolean("AccountLevelAvatarsOnly", m_accountLevelAvatarsOnly);
+                m_secondLifeHmac = lslConfig.GetBoolean("SecondLifeHmac", m_secondLifeHmac);
                 m_avatarHeightCorrection = lslConfig.GetFloat("AvatarHeightCorrection", m_avatarHeightCorrection);
                 m_useSimpleBoxesInGetBoundingBox = lslConfig.GetBoolean("UseSimpleBoxesInGetBoundingBox", m_useSimpleBoxesInGetBoundingBox);
                 m_addStatsInGetBoundingBox = lslConfig.GetBoolean("AddStatsInGetBoundingBox", m_addStatsInGetBoundingBox);
@@ -1292,6 +1305,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llWhisper(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         byte[] binText = Utils.StringToBytesNoTerm(text, 1023);
         World.SimChat(binText,
                       ChatTypeEnum.Whisper, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
@@ -1322,6 +1338,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1347,6 +1366,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llShout(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
 
         if (channelID == 0)
 //                m_SayShoutCount++;
@@ -1366,6 +1388,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void llRegionSay(int channelID, string text)
     {
+        if (World.CombatSettings.RefusesScriptChat(channelID))
+            return;
+
         if (channelID == 0)
         {
             Error("llRegionSay", "Cannot use on channel 0");
@@ -1387,6 +1412,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public void  llRegionSayTo(string target, int channel, string msg)
     {
+        if (World.CombatSettings.RefusesScriptChat(channel))
+            return;
+
         if (channel == ScriptBaseClass.DEBUG_CHANNEL)
             return;
 
@@ -2749,6 +2777,26 @@ public class LSL_Api : ILSL_Api, IScriptApi
         ScriptSleep(m_sleepMsOnSetLocalRot);
     }
 
+    public void llSetAgentRot(LSL_Rotation rot, LSL_Integer flags)
+    {
+        if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRIGGER_ANIMATION) == 0)
+        {
+            Error("llSetAgentRot", "Script lacks PERMISSION_TRIGGER_ANIMATION");
+            return;
+        }
+
+        if (m_item.PermsGranter.IsZero() || !World.TryGetScenePresence(m_item.PermsGranter, out ScenePresence presence))
+            return;
+
+        if (presence.IsSitting)
+            return;
+
+        // Only the yaw is applied; renormalize it as a pure Z rotation.
+        double yaw = 2.0 * Math.Atan2(rot.z, rot.s);
+        float half = (float)(yaw * 0.5);
+        presence.Rotation = new Quaternion(0f, 0f, MathF.Sin(half), MathF.Cos(half));
+    }
+
     protected static void SetRot(SceneObjectPart part, Quaternion rot)
     {
         if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
@@ -3002,6 +3050,14 @@ public class LSL_Api : ILSL_Api, IScriptApi
     public LSL_Float llGetTimeOfDay()
     {
         return (double)((DateTime.Now.TimeOfDay.TotalMilliseconds / 1000) % (3600 * 4));
+    }
+
+    public LSL_Float llGetRegionTimeOfDay()
+    {
+        if (m_envModule == null)
+            return llGetTimeOfDay();
+
+        return (double)(m_envModule.GetRegionDayFractionTime() * m_envModule.GetRegionDayLength());
     }
 
     public LSL_Float llGetWallclock()
@@ -3589,8 +3645,6 @@ public class LSL_Api : ILSL_Api, IScriptApi
          *
          * parameters not supported
          * REZ_ACCEL
-         * REZ_DAMAGE
-         * REZ_DAMAGE_TYPE
          * REZ_OMEGA only does viewer side lltargetomega
          */
 
@@ -3619,7 +3673,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
         float omegaSpin = 0;
         float omegaGain = 0;
 
-        float damage = 0;
+        float? damage = null;
+        int? damageType = null;
 
         string sound = null;
         float soundVol = 0;
@@ -3917,7 +3972,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
                         case ScriptBaseClass.REZ_DAMAGE_TYPE:
                             try
                             {
-                                int damageType = lparam.GetIntegerItem(idx);
+                                damageType = lparam.GetIntegerItem(idx);
                             }
                             catch (InvalidCastException)
                             {
@@ -4026,6 +4081,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
                 groot.PhysActor.Building = false;
 
             sog.RezStringParameter = stringparam;
+            if (damage.HasValue || damageType.HasValue)
+                sog.SetCollisionDamage(damage ?? sog.Damage, damageType);
 
             sog.InvalidateEffectivePerms();
             if(omegaGain > 1e-6)
@@ -5660,7 +5717,7 @@ public void llDetachFromAvatar()
 
     public void llSetDamage(double damage)
     {
-        m_host.ParentGroup.Damage = (float)damage;
+        m_host.ParentGroup.SetCollisionDamage((float)damage);
     }
 
     public LSL_Float llGetHealth(LSL_String key)
@@ -5670,8 +5727,94 @@ public void llDetachFromAvatar()
             ScenePresence user = World.GetScenePresence(agent);
             if (user is not null)
                 return user.Health;
+            if (World.TryGetSceneObjectPart(agent, out SceneObjectPart part))
+                return part.Health;
         }
         return new LSL_Float(m_results.SecondLife ? 0.0 : -1.0);
+    }
+
+    public void llDamage(LSL_Key target, LSL_Float amount, LSL_Integer damageType)
+    {
+        if (UUID.TryParse(target, out UUID targetId) && !World.DealDamage(m_host, targetId, (float)amount, damageType, m_item?.ItemID ?? UUID.Zero))
+            Error("llDamage", "too many calls: at most 10 in 30 seconds for one target");
+    }
+
+    public void llAdjustDamage(LSL_Integer number, LSL_Float newDamage)
+    {
+        if (!float.IsFinite((float)newDamage))
+            return;
+
+        // on_damage always has an entry 0; final_damage's entries cannot be adjusted
+        if (m_ScriptEngine.GetDetectParams(m_item.ItemID, 0)?.AdjustDamage is null)
+        {
+            Error("llAdjustDamage", "only valid inside an on_damage handler");
+            return;
+        }
+
+        // An index outside the batch is ignored without an error, as in SL
+        m_ScriptEngine.GetDetectParams(m_item.ItemID, number)?.AdjustDamage((float)newDamage, m_host.UUID, m_item.Name);
+    }
+
+    public LSL_List llDetectedDamage(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || !detectedParams.DamageEvent)
+            return new LSL_List();
+
+        return new LSL_List(new object[]
+        {
+            new LSL_Float(detectedParams.Damage),
+            new LSL_Integer(detectedParams.DamageType),
+            new LSL_Float(detectedParams.OriginalDamage),
+        });
+    }
+
+    public LSL_Key llDetectedRezzer(LSL_Integer number)
+    {
+        DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
+        if (detectedParams is null || detectedParams.Key.IsZero())
+            return LSL_Key.NullKey;
+
+        if (World.TryGetSceneObjectPart(detectedParams.Key, out SceneObjectPart part) && part.ParentGroup is not null)
+            return part.ParentGroup.RezzerID.ToString();
+
+        return detectedParams.Rezzer.ToString();   // gone since: a bullet dies on contact
+    }
+
+    public void llSetHealth(LSL_String id, LSL_Float health)
+    {
+        // Math.Clamp does not sanitize NaN; a non-finite target must never
+        // reach ApplyDamage, where it would corrupt Health.
+        if (!float.IsFinite((float)health))
+            return;
+
+        if (!UUID.TryParse(id, out UUID agentId))
+            return;
+
+        ScenePresence presence = World.GetScenePresence(agentId);
+        if (presence is null || presence.IsChildAgent)
+            return;
+
+        if (!World.RegionInfo.RegionSettings.AllowDamage)
+            return;
+
+        // An absolute set is a damage of (current - target) through the one
+        // door; a heal is a negative amount. Invulnerable and god presences
+        // keep their health, as ApplyDamage rules.
+        presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId,
+            presence.Health - Math.Clamp((float)health, 0f, 100f), DamageEntry.TYPE_GENERIC, true);
+    }
+
+    public LSL_Rotation llGetAgentRot()
+    {
+        if (m_item.PermsGranter.IsZero())
+            return LSL_Rotation.Identity;
+
+        ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+        if (presence is null || presence.IsChildAgent)
+            return LSL_Rotation.Identity;
+
+        return new LSL_Rotation(presence.Rotation);
     }
 
     public void llTeleportAgentHome(string agent)
@@ -6941,7 +7084,7 @@ public void llDetachFromAvatar()
                 return EnvGridName(World);
 
             default:
-                return "";
+                return World.CombatSettings.GetText(sname) ?? "";
         }
     }
 
@@ -7972,6 +8115,215 @@ public void llDetachFromAvatar()
         return AttachmentsList;
     }
 
+    // Character functions drive a bot through IBotManager, keyed by the
+    // script's (region, local id) so a prim's character survives reloads
+    // of this API object. With no bot manager loaded every call is a
+    // no-op, as in Phlox.
+    private static readonly Dictionary<(UUID, uint), UUID> s_primCharacters = new();
+    private static readonly object s_charLock = new();
+
+    private (UUID, uint) CharacterKey => (World.RegionInfo.RegionID, m_host.LocalId);
+
+    private IBotManager CharacterBotManager() => World.RequestModuleInterface<IBotManager>();
+
+    private UUID CharacterBot()
+    {
+        lock (s_charLock)
+        {
+            if (s_primCharacters.TryGetValue(CharacterKey, out UUID botID))
+                return botID;
+        }
+        return UUID.Zero;
+    }
+
+    public void llCreateCharacter(LSL_List options)
+    {
+        llDeleteCharacter();
+        IBotManager manager = CharacterBotManager();
+        if (manager is null)
+            return;
+
+        float speed = 1.0f;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            try
+            {
+                if (options.GetIntegerItem(i) == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
+                    speed = (float)options.GetLSLFloatItem(i + 1);
+            }
+            catch { }
+        }
+
+        UUID botID = manager.CreateBot("Char", m_host.LocalId.ToString(), m_host.AbsolutePosition,
+            string.Empty, m_item.ItemID, m_host.OwnerID, out _);
+        if (botID.IsZero())
+            return;
+
+        if (speed != 1.0f)
+            manager.SetBotSpeed(botID, speed, m_host.OwnerID);
+
+        lock (s_charLock)
+            s_primCharacters[CharacterKey] = botID;
+    }
+
+    public void llDeleteCharacter()
+    {
+        UUID botID;
+        lock (s_charLock)
+        {
+            if (!s_primCharacters.TryGetValue(CharacterKey, out botID))
+                return;
+            s_primCharacters.Remove(CharacterKey);
+        }
+
+        CharacterBotManager()?.RemoveBot(botID, m_host.OwnerID);
+    }
+
+    public void llNavigateTo(LSL_Vector pos, LSL_List options)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero())
+            return;
+
+        IBotManager manager = CharacterBotManager();
+        if (manager is null)
+            return;
+
+        manager.SetBotNavigationPoints(botID,
+            new List<Vector3> { new Vector3((float)pos.x, (float)pos.y, (float)pos.z) },
+            new List<TravelMode> { TravelMode.Walk },
+            new Dictionary<int, object>(), m_host.OwnerID);
+    }
+
+    public void llUpdateCharacter(LSL_List options)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero())
+            return;
+
+        IBotManager manager = CharacterBotManager();
+        if (manager is null)
+            return;
+
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            try
+            {
+                if (options.GetIntegerItem(i) == ScriptBaseClass.CHARACTER_DESIRED_SPEED)
+                    manager.SetBotSpeed(botID, (float)options.GetLSLFloatItem(i + 1), m_host.OwnerID);
+            }
+            catch { }
+        }
+    }
+
+    public void llPursue(LSL_Key targetID, LSL_List options)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero() || !UUID.TryParse(targetID, out UUID target))
+            return;
+
+        CharacterBotManager()?.StartFollowingAvatar(botID, target, new Dictionary<int, object>(), m_host.OwnerID);
+    }
+
+    public void llEvade(LSL_Key targetID, LSL_List options)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero() || !UUID.TryParse(targetID, out UUID target))
+            return;
+
+        IBotManager manager = CharacterBotManager();
+        ScenePresence sp = World.GetScenePresence(target);
+        if (manager is null || sp is null)
+            return;
+
+        Vector3 dir = m_host.AbsolutePosition - sp.AbsolutePosition;
+        dir.Normalize();
+        Vector3 away = m_host.AbsolutePosition + dir * 30f;
+        away.X = Math.Clamp(away.X, 1f, 254f);
+        away.Y = Math.Clamp(away.Y, 1f, 254f);
+        manager.SetBotNavigationPoints(botID, new List<Vector3> { away },
+            new List<TravelMode> { TravelMode.Run }, new Dictionary<int, object>(), m_host.OwnerID);
+    }
+
+    public void llFleeFrom(LSL_Vector source, LSL_Float distance, LSL_List options)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero())
+            return;
+
+        IBotManager manager = CharacterBotManager();
+        if (manager is null)
+            return;
+
+        Vector3 from = new Vector3((float)source.x, (float)source.y, (float)source.z);
+        Vector3 dir = m_host.AbsolutePosition - from;
+        dir.Normalize();
+        Vector3 away = m_host.AbsolutePosition + dir * (float)distance;
+        away.X = Math.Clamp(away.X, 1f, 254f);
+        away.Y = Math.Clamp(away.Y, 1f, 254f);
+        manager.SetBotNavigationPoints(botID, new List<Vector3> { away },
+            new List<TravelMode> { TravelMode.Run }, new Dictionary<int, object>(), m_host.OwnerID);
+    }
+
+    public void llWanderWithin(LSL_Vector origin, LSL_Vector distances, LSL_List options)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero())
+            return;
+
+        CharacterBotManager()?.WanderWithin(botID,
+            new Vector3((float)origin.x, (float)origin.y, (float)origin.z),
+            new Vector3((float)distances.x, (float)distances.y, (float)distances.z),
+            new Dictionary<int, object>(), m_host.OwnerID);
+    }
+
+    public void llPatrolPoints(LSL_List points, LSL_List options)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero())
+            return;
+
+        IBotManager manager = CharacterBotManager();
+        if (manager is null)
+            return;
+
+        List<Vector3> positions = new();
+        List<TravelMode> modes = new();
+        foreach (object item in points.Data)
+        {
+            if (item is LSL_Vector v)
+            {
+                positions.Add(new Vector3((float)v.x, (float)v.y, (float)v.z));
+                modes.Add(TravelMode.Walk);
+            }
+        }
+        if (positions.Count == 0)
+            return;
+
+        manager.SetBotNavigationPoints(botID, positions, modes, new Dictionary<int, object>(), m_host.OwnerID);
+    }
+
+    public void llExecCharacterCmd(LSL_Integer command, LSL_List parameters)
+    {
+        UUID botID = CharacterBot();
+        if (botID.IsZero())
+            return;
+
+        IBotManager manager = CharacterBotManager();
+        if (manager is null)
+            return;
+
+        if (command == ScriptBaseClass.CHARACTER_CMD_STOP || command == ScriptBaseClass.CHARACTER_CMD_SMOOTH_STOP)
+            manager.StopMovement(botID, m_host.OwnerID);
+    }
+
+    public LSL_List llGetClosestNavPoint(LSL_Vector point, LSL_List options)
+    {
+        // No navmesh in this tree: the requested point is the closest
+        // navigable point, as Phlox reports it.
+        return new LSL_List(new LSL_Vector(point));
+    }
+
     public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
     {
         if (!UUID.TryParse(id, out UUID avatarID) || !World.TryGetScenePresence(avatarID, out ScenePresence avatar) || avatar.IsDeleted)
@@ -8653,6 +9005,212 @@ public void llDetachFromAvatar()
         ScriptSleep(3000);
     }
 
+    public LSL_Integer llGiveAgentInventory(LSL_Key agent, LSL_String folder, LSL_List inventory, LSL_List options)
+    {
+        if (!UUID.TryParse(agent, out UUID destID) || destID.IsZero())
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        if (m_host.ParentGroup.IsAttachment)
+            return ScriptBaseClass.TRANSFER_NO_ATTACHMENT;
+
+        if ((m_host.OwnerMask & (uint)PermissionMask.Transfer) == 0)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        // Parse [TRANSFER_DEST, "path|..."] / [TRANSFER_FLAGS, flags] pairs.
+        // LSL integers arrive boxed as LSL_Integer, which Convert.ToInt32
+        // cannot unbox, so read them through the list accessors.
+        if (options.Length % 2 != 0)
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        string rootPath = null;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            int option;
+            try { option = options.GetIntegerItem(i); }
+            catch { return ScriptBaseClass.TRANSFER_BAD_OPTS; }
+
+            switch (option)
+            {
+                case ScriptBaseClass.TRANSFER_DEST:
+                    rootPath = options.Data[i + 1]?.ToString();
+                    break;
+                case ScriptBaseClass.TRANSFER_FLAGS:
+                    try { options.GetIntegerItem(i + 1); }
+                    catch { return ScriptBaseClass.TRANSFER_BAD_OPTS; }
+                    break;
+                default:
+                    return ScriptBaseClass.TRANSFER_BAD_OPTS;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(folder))
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        if (!World.TryGetScenePresence(destID, out ScenePresence presence) || presence.IsDeleted || presence.IsChildAgent || presence.IsInTransit)
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        bool isOwner = destID.Equals(m_host.OwnerID);
+        List<UUID> itemList = new();
+        foreach (object item in inventory.Data)
+        {
+            string rawItemString = item.ToString();
+            TaskInventoryItem taskItem = UUID.TryParse(rawItemString, out UUID itemID) ?
+                m_host.Inventory.GetInventoryItem(itemID) : m_host.Inventory.GetInventoryItem(rawItemString);
+
+            if (taskItem is null)
+                continue;
+
+            if ((taskItem.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
+                continue;
+
+            if (!isOwner && (taskItem.CurrentPermissions & (uint)PermissionMask.Transfer) == 0)
+                continue;
+
+            itemList.Add(taskItem.ItemID);
+        }
+
+        if (itemList.Count == 0)
+            return ScriptBaseClass.TRANSFER_NO_ITEMS;
+
+        // Resolve (creating if needed) the TRANSFER_DEST root path, then
+        // always create a fresh destination folder under it.
+        IInventoryService inventoryService = World.InventoryService;
+        InventoryFolderBase parentFolder = inventoryService?.GetRootFolder(destID);
+        if (parentFolder is null)
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        if (!string.IsNullOrWhiteSpace(rootPath))
+        {
+            string[] pathParts = rootPath.Split('|', StringSplitOptions.RemoveEmptyEntries);
+            if (pathParts.Length == 0 || pathParts.Length > 4)
+                return ScriptBaseClass.TRANSFER_BAD_ROOT;
+
+            foreach (string partName in pathParts)
+            {
+                // System folders are not transfer destinations.
+                if (partName.Equals("Trash", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Lost and Found", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Library", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Library Folders", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Inbox", StringComparison.OrdinalIgnoreCase)
+                    || partName.Equals("Outbox", StringComparison.OrdinalIgnoreCase))
+                    return ScriptBaseClass.TRANSFER_BAD_ROOT;
+
+                InventoryCollection contents = inventoryService.GetFolderContent(destID, parentFolder.ID);
+                InventoryFolderBase next = contents?.Folders?.FirstOrDefault(
+                    f => f.Name.Equals(partName, StringComparison.OrdinalIgnoreCase));
+
+                if (next is null)
+                {
+                    next = new InventoryFolderBase(UUID.Random(), partName, destID, -1, parentFolder.ID, parentFolder.Version);
+                    if (!inventoryService.AddFolder(next))
+                        return ScriptBaseClass.TRANSFER_BAD_ROOT;
+                }
+
+                parentFolder = next;
+            }
+        }
+
+        InventoryFolderBase newFolder = new(UUID.Random(), folder, destID, -1, parentFolder.ID, parentFolder.Version);
+        if (!inventoryService.AddFolder(newFolder))
+            return ScriptBaseClass.TRANSFER_BAD_ROOT;
+
+        if (World.MoveTaskInventoryItemsToFolder(destID, newFolder.ID, m_host, itemList, presence.ControllingClient) != itemList.Count)
+            return ScriptBaseClass.TRANSFER_NO_ITEMS;
+
+        if (m_TransferModule != null)
+        {
+            byte[] bucket = new byte[] { (byte)AssetType.Folder };
+            GridInstantMessage msg = new(World, m_host.OwnerID, m_host.Name, destID,
+                    (byte)InstantMessageDialog.TaskInventoryOffered,
+                    m_host.OwnerID.Equals(m_host.GroupID),
+                    string.Format("'{0}'", folder),
+                    newFolder.ID, false, m_host.AbsolutePosition,
+                    bucket, false);
+            m_TransferModule.SendInstantMessage(msg, delegate(bool success) {});
+        }
+
+        ScriptSleep(3000);
+        return ScriptBaseClass.TRANSFER_OK;
+    }
+
+    public LSL_Integer llTransferOwnership(LSL_Key agentId, LSL_Integer flags, LSL_List options)
+    {
+        SceneObjectGroup grp = m_host.ParentGroup;
+        if (grp is null || grp.IsDeleted)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        if (grp.IsAttachment)
+            return ScriptBaseClass.TRANSFER_NO_ATTACHMENT;
+
+        if (options is not null && options.Length > 0)
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        int flagValue = flags;
+        if ((flagValue & ~(ScriptBaseClass.TRANSFER_FLAG_TAKE | ScriptBaseClass.TRANSFER_FLAG_COPY)) != 0
+            || ((flagValue & ScriptBaseClass.TRANSFER_FLAG_TAKE) != 0 && (flagValue & ScriptBaseClass.TRANSFER_FLAG_COPY) != 0))
+            return ScriptBaseClass.TRANSFER_BAD_OPTS;
+
+        if (!UUID.TryParse(agentId, out UUID destId) || destId.IsZero())
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        if (!World.TryGetScenePresence(destId, out ScenePresence presence) || presence.IsChildAgent || presence.IsInTransit)
+            return ScriptBaseClass.TRANSFER_NO_TARGET;
+
+        uint perms = grp.EffectiveOwnerPerms;
+        if (grp.OwnerID.NotEqual(m_host.OwnerID) || (perms & (uint)PermissionMask.Transfer) == 0)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        if ((flagValue & ScriptBaseClass.TRANSFER_FLAG_COPY) != 0 && (perms & (uint)PermissionMask.Copy) == 0)
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+
+        if ((flagValue & (ScriptBaseClass.TRANSFER_FLAG_TAKE | ScriptBaseClass.TRANSFER_FLAG_COPY)) == 0)
+        {
+            // Plain transfer: the object changes owner where it stands.
+            grp.SetOwner(destId, presence.ControllingClient?.ActiveGroupId ?? UUID.Zero);
+            bool propagate = World.Permissions.PropagatePermissions();
+            foreach (SceneObjectPart part in grp.Parts)
+            {
+                if (propagate)
+                    part.Inventory.ChangeInventoryOwner(destId);
+                else
+                {
+                    foreach (TaskInventoryItem inv in part.Inventory.GetInventoryItems())
+                    {
+                        inv.PermsGranter = UUID.Zero;
+                        inv.PermsMask = 0;
+                    }
+                }
+                part.TriggerScriptChangedEvent(Changed.OWNER);
+            }
+            if (propagate)
+                grp.InvalidateDeepEffectivePerms();
+            return ScriptBaseClass.TRANSFER_OK;
+        }
+
+        IInventoryAccessModule access = World.RequestModuleInterface<IInventoryAccessModule>();
+        if (access is null)
+        {
+            Error("llTransferOwnership", "This region cannot deliver an object to an inventory");
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+        }
+
+        bool take = (flagValue & ScriptBaseClass.TRANSFER_FLAG_TAKE) != 0;
+        List<InventoryItemBase> items = access.CopyToInventory(
+            take ? DeRezAction.Take : DeRezAction.TakeCopy, UUID.Zero,
+            new List<SceneObjectGroup> { grp }, presence.ControllingClient, false);
+        if (items is null || items.Count == 0 || items.Contains(null))
+        {
+            Error("llTransferOwnership", "The object could not be put in the agent's inventory");
+            return ScriptBaseClass.TRANSFER_NO_PERMS;
+        }
+
+        if (take)
+            World.DeleteSceneObject(grp, false);
+
+        return ScriptBaseClass.TRANSFER_OK;
+    }
+
     public void llSetVehicleType(int type)
     {
 
@@ -8702,6 +9260,15 @@ public void llDetachFromAvatar()
         {
             m_host.ParentGroup.RootPart.SetVehicleFlags(flags, false);
         }
+    }
+
+    public LSL_Integer llGetVehicleFlags()
+    {
+        if (m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
+            return 0;
+
+        SOPVehicle vehicle = m_host.ParentGroup.RootPart.VehicleParams;
+        return vehicle is null ? 0 : (int)vehicle.vd.m_flags;
     }
 
     public void llRemoveVehicleFlags(int flags)
@@ -11223,25 +11790,26 @@ public void llDetachFromAvatar()
                         break;
 
                     case ScriptBaseClass.PRIM_DAMAGE:
-                        // [ PRIM_DAMAGE, float damage, integer damage_type ]: the object's damage; the scene keeps no type
+                        // [ PRIM_DAMAGE, float damage, integer damage_type ]: the object's damage
                         if (remain < 2)
                             return new LSL_List();
                         float primDamage;
+                        int primDamageType;
                         try
                         {
                             primDamage = rules.GetStrictFloatItem(idx++);
-                            rules.GetIntegerItem(idx++);
+                            primDamageType = rules.GetIntegerItem(idx++);
                         }
                         catch (InvalidCastException)
                         {
                             Error(originFunc, string.Format("Error running rule #{0} -> PRIM_DAMAGE: arg #{1} - parameters must be float and integer", rulesParsed, idx - idxStart - 1));
                             return new LSL_List();
                         }
-                        SetPartDamage(part, primDamage);
+                        part.ParentGroup?.SetCollisionDamage(primDamage, primDamageType);
                         break;
 
                     case ScriptBaseClass.PRIM_HEALTH:
-                        // [ PRIM_HEALTH, float health ]: kept until the region restarts
+                        // [ PRIM_HEALTH, float health ]: this prim's; damage does not change it, scripts do
                         if (remain < 1)
                             return new LSL_List();
                         try
@@ -12833,14 +13401,13 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_DAMAGE:
-                    // [ float damage, integer damage_type ]: SL's 0.0 while none is set (the scene's -1); no type is kept
-                    res.Add(new LSL_Float(Math.Max(0f, part.ParentGroup?.Damage ?? 0f)));
-                    res.Add(new LSL_Integer(ScriptBaseClass.DAMAGE_TYPE_GENERIC));
+                    // [ float damage, integer damage_type ]: the object's
+                    res.Add(new LSL_Float(part.ParentGroup?.Damage ?? 0f));
+                    res.Add(new LSL_Integer(part.ParentGroup?.RootPart.DamageType ?? ScriptBaseClass.DAMAGE_TYPE_GENERIC));
                     break;
 
                 case ScriptBaseClass.PRIM_HEALTH:
-                    // SL: objects start with 0 health
-                    res.Add(new LSL_Float(m_results.Corrected ? part.Health : 0f));
+                    res.Add(new LSL_Float(part.Health));
                     break;
 
                 case ScriptBaseClass.PRIM_CLICK_ACTION:
@@ -14245,6 +14812,41 @@ public void llDetachFromAvatar()
         ScriptSleep(m_sleepMsOnLoadURL);
     }
 
+    public LSL_List llGetStaticPath(LSL_Vector startPos, LSL_Vector endPos, LSL_Float radius, LSL_List parameters)
+    {
+        // No navmesh in this tree: report a straight-line path, as Phlox
+        // does, with status 0 (success).
+        return new LSL_List(new object[] { startPos, endPos, new LSL_Integer(0) });
+    }
+
+    public LSL_Integer llOpenFloater(LSL_String floaterName, LSL_String url, LSL_List paramList)
+    {
+        // Viewer floaters are viewer-side. Web floaters are opened through
+        // the load-URL message to the permission granter, as Phlox does;
+        // other floater types have no server-side equivalent. Like llLoadURL,
+        // only http/https URLs are sent and group-owned scripts send nothing;
+        // 0 on success, -1 when nothing was sent.
+        if (string.IsNullOrEmpty(url) || m_item.PermsGranter.IsZero()
+            || m_host.OwnerID.Equals(m_host.GroupID))
+            return -1;
+        try
+        {
+            Uri check = new(url);
+            if (check.Scheme != Uri.UriSchemeHttp && check.Scheme != Uri.UriSchemeHttps)
+                return -1;
+        }
+        catch
+        {
+            return -1;
+        }
+        ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+        if (presence is null || presence.IsChildAgent)
+            return -1;
+        presence.ControllingClient.SendLoadURL(floaterName, m_host.UUID, m_host.OwnerID,
+            false, floaterName, url);
+        return 0;
+    }
+
     public void llParcelMediaCommandList(LSL_List commandList)
     {
         // according to the docs, this command only works if script owner and land owner are the same
@@ -14614,6 +15216,22 @@ public void llDetachFromAvatar()
         nPrice[4] = quick_pay_buttons.GetIntegerItem(3);
         m_host.ParentGroup.RootPart.PayPrice = nPrice;
         m_host.ParentGroup.HasGroupChanged = true;
+    }
+
+    public LSL_List llGetPayPrice()
+    {
+        LSL_List result = new();
+        if (m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
+        {
+            for (int i = 0; i < 5; i++)
+                result.Add(new LSL_Integer(-1));
+            return result;
+        }
+
+        foreach (int price in m_host.ParentGroup.RootPart.PayPrice)
+            result.Add(new LSL_Integer(price));
+
+        return result;
     }
 
     public LSL_Vector llGetCameraPos()
@@ -15118,9 +15736,105 @@ public void llDetachFromAvatar()
         return Util.UnixTimeSinceEpoch();
     }
 
+    public LSL_Integer llGetLocalTime()
+    {
+        return Util.UnixTimeSinceEpoch() + (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalSeconds;
+    }
+
+    public LSL_String llGetGroundTexture(LSL_Integer corner)
+    {
+        OpenSim.Framework.RegionSettings settings = World.RegionInfo.RegionSettings;
+        UUID textureId = Math.Clamp(corner, 0, 3) switch
+        {
+            0 => settings.TerrainTexture1,
+            1 => settings.TerrainTexture2,
+            2 => settings.TerrainTexture3,
+            _ => settings.TerrainTexture4,
+        };
+        return textureId.ToString();
+    }
+
     public LSL_Integer llGetParcelFlags(LSL_Vector pos)
     {
         return (int)World.LandChannel.GetLandObject((float)pos.x, (float)pos.y).LandData.Flags;
+    }
+
+    public LSL_Integer llSetParcelForSale(LSL_Integer forSale, LSL_List options)
+    {
+        ILandObject land = World.LandChannel.GetLandObject((float)m_host.AbsolutePosition.X, (float)m_host.AbsolutePosition.Y);
+        if (land is null)
+            return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PARCEL;
+
+        if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_PRIVILEGED_LAND_ACCESS) == 0
+            || m_item.PermsGranter.NotEqual(m_host.OwnerID)
+            || land.LandData.IsGroupOwned
+            || land.LandData.OwnerID.NotEqual(m_host.OwnerID))
+            return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PERMISSIONS;
+
+        int price = 0;
+        UUID buyer = UUID.Zero;
+        bool withObjects = false;
+        if (options is not null)
+        {
+            if (options.Length % 2 != 0)
+                return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+
+            for (int i = 0; i < options.Length; i += 2)
+            {
+                int key;
+                try { key = options.GetIntegerItem(i); }
+                catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
+
+                switch (key)
+                {
+                    case ScriptBaseClass.PARCEL_SALE_PRICE:
+                        try { price = options.GetIntegerItem(i + 1); }
+                        catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
+                        break;
+                    case ScriptBaseClass.PARCEL_SALE_AGENT:
+                        if (!UUID.TryParse(options.Data[i + 1]?.ToString(), out buyer))
+                            return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                        break;
+                    case ScriptBaseClass.PARCEL_SALE_OBJECTS:
+                        try { withObjects = options.GetIntegerItem(i + 1) != 0; }
+                        catch { return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS; }
+                        break;
+                    default:
+                        return ScriptBaseClass.PARCEL_SALE_ERROR_BAD_PARAMS;
+                }
+            }
+        }
+
+        LandData data = land.LandData;
+        if (forSale != 0)
+        {
+            // Listing needs the estate's "allow land resell", as the
+            // viewer's land update path enforces through CanResell.
+            if (!World.RegionInfo.RegionSettings.AllowLandResell
+                && !World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
+                && !World.Permissions.IsAdministrator(m_host.OwnerID))
+                return ScriptBaseClass.PARCEL_SALE_ERROR_NO_PERMISSIONS;
+
+            if (price < 0 || (price == 0 && buyer.IsZero()))
+                return ScriptBaseClass.PARCEL_SALE_ERROR_INVALID_PRICE;
+
+            data.Flags |= (uint)ParcelFlags.ForSale;
+            if (withObjects)
+                data.Flags |= (uint)ParcelFlags.ForSaleObjects;
+            else
+                data.Flags &= ~(uint)ParcelFlags.ForSaleObjects;
+            data.SalePrice = price;
+            data.AuthBuyerID = buyer;
+        }
+        else
+        {
+            data.Flags &= ~(uint)(ParcelFlags.ForSale | ParcelFlags.ForSaleObjects);
+            data.SalePrice = 0;
+            data.AuthBuyerID = UUID.Zero;
+        }
+
+        World.EventManager.TriggerLandObjectUpdated((uint)data.LocalID, land);
+        return ScriptBaseClass.PARCEL_SALE_OK;
     }
 
     public LSL_Integer llGetRegionFlags()
@@ -16102,6 +16816,15 @@ public void llDetachFromAvatar()
                     case ScriptBaseClass.OBJECT_TEXT_COLOR:
                         ret.Add(new LSL_Vector(0f, 0f, 0f));
                         break;
+                    case ScriptBaseClass.OBJECT_HEALTH:
+                        ret.Add(new LSL_Float(av.Health));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE:
+                        ret.Add(new LSL_Float(0f));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE_TYPE:
+                        ret.Add(new LSL_Integer(ScriptBaseClass.DAMAGE_TYPE_GENERIC));
+                        break;
                     case ScriptBaseClass.OBJECT_TEXT_ALPHA:
                         ret.Add(new LSL_Float(1.0f));
                         break;
@@ -16356,6 +17079,15 @@ public void llDetachFromAvatar()
                         Color4 textColor = obj.GetTextColor();
                         ret.Add(new LSL_Vector(textColor.R, textColor.G, textColor.B));
                         break;
+                    case ScriptBaseClass.OBJECT_HEALTH:
+                        ret.Add(new LSL_Float(obj.Health));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE:
+                        ret.Add(new LSL_Float(obj.ParentGroup?.Damage ?? 0f));
+                        break;
+                    case ScriptBaseClass.OBJECT_DAMAGE_TYPE:
+                        ret.Add(new LSL_Integer(obj.ParentGroup?.RootPart.DamageType ?? ScriptBaseClass.DAMAGE_TYPE_GENERIC));
+                        break;
                     case ScriptBaseClass.OBJECT_TEXT_ALPHA:
                         ret.Add(new LSL_Float(obj.GetTextAlpha()));
                         break;
@@ -16553,6 +17285,72 @@ public void llDetachFromAvatar()
         }
     }
 
+    public LSL_List llFindNotecardTextSync(string name, string pattern, int start, int count, LSL_List options)
+    {
+        if (!UUID.TryParse(name, out UUID assetID))
+        {
+            TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name, 7);
+
+            if (item is null)
+            {
+                Error("llFindNotecardTextSync", "Can't find notecard '" + name + "'");
+                return new LSL_List(ScriptBaseClass.NAK);
+            }
+            assetID = item.AssetID;
+        }
+
+        string[] lines = NotecardCache.GetAllLines(assetID);
+        if (lines is null)
+            return new LSL_List(ScriptBaseClass.NAK);
+
+        // Cached notecards with embedded items parse to zero lines.
+        if (lines.Length == 0 || count <= 0 || start < 0)
+            return new LSL_List();
+
+        Regex regex;
+        try
+        {
+            regex = new Regex(pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        }
+        catch (ArgumentException)
+        {
+            Error("llFindNotecardTextSync", "Invalid regular expression '" + pattern + "'");
+            return new LSL_List();
+        }
+
+        LSL_List result = new();
+        int skipped = 0;
+        int returned = 0;
+        try
+        {
+        for (int row = 0; row < lines.Length && returned < count && returned < 64; row++)
+        {
+            foreach (Match match in regex.Matches(lines[row]))
+            {
+                if (skipped < start)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                result.Add(new LSL_Integer(row));
+                result.Add(new LSL_Integer(match.Index));
+                result.Add(new LSL_Integer(match.Length));
+                returned++;
+                if (returned >= count || returned >= 64)
+                    break;
+            }
+        }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            Error("llFindNotecardTextSync", "Regular expression timed out");
+            return new LSL_List();
+        }
+
+        return result;
+    }
+
     public LSL_Key llGetNotecardLine(string name, int line)
     {
         if (!UUID.TryParse(name, out UUID assetID))
@@ -16597,6 +17395,81 @@ public void llDetachFromAvatar()
             NotecardCache.Cache(assetID, a.Data);
             m_AsyncCommands.DataserverPlugin.DataserverReply(
                eventID, NotecardCache.GetLine(assetID, line, m_notecardLineReadCharsMax));
+        }
+
+        UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
+        ScriptSleep(m_sleepMsOnGetNotecardLine);
+        return tid.ToString();
+    }
+
+    public LSL_Key llFindNotecardTextCount(string name, string pattern, LSL_List options)
+    {
+        if (!UUID.TryParse(name, out UUID assetID))
+        {
+            TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name, 7);
+
+            if (item is null)
+            {
+                Error("llFindNotecardTextCount", "Can't find notecard '" + name + "'");
+                return ScriptBaseClass.NULL_KEY;
+            }
+            assetID = item.AssetID;
+        }
+
+        Regex regex;
+        try
+        {
+            regex = new Regex(pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        }
+        catch (ArgumentException)
+        {
+            Error("llFindNotecardTextCount", "Invalid regular expression '" + pattern + "'");
+            return ScriptBaseClass.NULL_KEY;
+        }
+
+        // Returns -1 on a match timeout, so callers answer "0" instead of
+        // hanging on a pathological pattern.
+        int CountMatches()
+        {
+            try
+            {
+                int lineCount = NotecardCache.GetLines(assetID);
+                int count = 0;
+                for (int row = 0; row < lineCount; row++)
+                    count += regex.Matches(NotecardCache.GetLine(assetID, row)).Count;
+                return count;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return -1;
+            }
+        }
+
+        if (NotecardCache.IsCached(assetID))
+        {
+            int count = CountMatches();
+            string eid = m_AsyncCommands.DataserverPlugin.RequestWithImediatePost(
+                m_host.LocalId, m_item.ItemID, count < 0 ? "0" : count.ToString());
+            ScriptSleep(m_sleepMsOnGetNotecardLine);
+            return eid;
+        }
+
+        void act(string eventID)
+        {
+            if (!NotecardCache.IsCached(assetID))
+            {
+                AssetBase a = World.AssetService.Get(assetID.ToString());
+                if (a is null || a.Type != 7)
+                {
+                    m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, "0");
+                    return;
+                }
+
+                NotecardCache.Cache(assetID, a.Data);
+            }
+
+            int count = CountMatches();
+            m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, count < 0 ? "0" : count.ToString());
         }
 
         UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
@@ -19236,6 +20109,25 @@ public void llDetachFromAvatar()
         return m_envModule.GetRegionSunDir(z);
     }
 
+    public LSL_Vector llGetRegionLightDir()
+    {
+        if (m_envModule is null)
+            return new LSL_Vector(0f, 0.7071068f, 0.7071068f);
+
+        float z = m_host.GetWorldPosition().Z;
+        return new LSL_Vector(m_envModule.GetRegionSunDir(z));
+    }
+
+    // No viewer sends game-control state to this region, so every call is
+    // the case the SL wiki documents as -1: no game-control data for the
+    // avatar. The other two read as the same "no data": empty axes, no
+    // buttons.
+    public LSL_Integer llGetGameControlMode(LSL_String id) => -1;
+
+    public LSL_List llGetGameControlModeAxes(LSL_String id) => new();
+
+    public LSL_Integer llGetGameControlModeButtons(LSL_String id) => 0;
+
     public LSL_Vector llGetMoonDirection()
     {
 
@@ -19429,6 +20321,24 @@ public void llDetachFromAvatar()
         // The Experience service and the script engine are called with the inventory lock released.
         if (answer != 0)
         {
+            // Recheck admission at acceptance time: a parcel block applied after the
+            // prompt but before the answer must not install a grant.
+            ScenePresence answering = World.GetScenePresence(client.AgentId);
+            if (answering == null
+                || !CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID)
+                || !CheckExperienceAccessAtPos(answering.AbsolutePosition, m_item.ExperienceID))
+            {
+                if (!SetOwnPermissions(UUID.Zero, 0))
+                    return;   // the script was removed meanwhile
+
+                m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
+                    "experience_permissions_denied", new Object[] {
+                        new LSL_Key(client.AgentId.ToString()),
+                        new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED_LAND)},
+                    new DetectParams[0]));
+                return;
+            }
+
             m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, m_item.ExperienceID);
 
             World.ExperienceModule.SetExperiencePermission(client.AgentId, m_item.ExperienceID, ExperiencePermission.Allowed);
@@ -19534,6 +20444,76 @@ public void llDetachFromAvatar()
             });
         }
         return new LSL_List();
+    }
+
+    public void llClearExperience(LSL_String agentid, LSL_String experienceid)
+    {
+        if (World.ExperienceModule is null
+            || !UUID.TryParse(agentid, out UUID agentID)
+            || !UUID.TryParse(experienceid, out UUID experienceID)
+            || agentID.IsZero() || experienceID.IsZero())
+            return;
+
+        // Only an experience admin may clear an experience for an agent.
+        if (!World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
+            return;
+
+        World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
+    }
+
+    public void llClearExperiencePermissions(LSL_String agentid)
+    {
+        if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+            return;
+
+        // Clear only the experiences this script's owner administers, walking the avatar's
+        // permission rows, not the experiences it owns.
+        foreach (UUID experienceID in World.ExperienceModule.FetchExperiencePermissions(agentID).Keys)
+        {
+            if (World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID))
+                World.ExperienceModule.ForgetExperiencePermissions(agentID, experienceID);
+        }
+    }
+
+    public LSL_List llGetExperienceList(LSL_String agentid)
+    {
+        LSL_List result = new();
+        if (World.ExperienceModule is null || !UUID.TryParse(agentid, out UUID agentID) || agentID.IsZero())
+            return result;
+
+        // Another avatar's allowed experiences are private consent data: the avatar
+        // itself may list all of them, but a third party sees only the experiences
+        // the script's owner administers.
+        // The experiences the agent has allowed, from its permission rows (not the ones it owns).
+        List<UUID> experienceIDs = World.ExperienceModule.FetchExperiencePermissions(agentID)
+            .Where(pair => pair.Value).Select(pair => pair.Key).ToList();
+        if (agentID != m_host.OwnerID)
+            experienceIDs = experienceIDs
+                .Where(id => World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, id)).ToList();
+        if (experienceIDs.Count == 0)
+            return result;
+
+        foreach (ExperienceInfo info in World.ExperienceModule.GetExperienceInfos(experienceIDs.ToArray()))
+        {
+            if (info is null)
+                continue;
+            result.Add(new LSL_Key(info.public_id.ToString()));
+            result.Add(new LSL_String(info.name));
+        }
+        return result;
+    }
+
+    public LSL_Integer llSetExperienceKey(LSL_String experienceid)
+    {
+        if (World.ExperienceModule is null || !UUID.TryParse(experienceid, out UUID experienceID) || experienceID.IsZero())
+            return 0;
+
+        if (!World.ExperienceModule.IsExperienceAdmin(m_host.OwnerID, experienceID)
+            || !World.ExperienceModule.IsExperienceEnabled(experienceID))
+            return 0;
+
+        m_item.ExperienceID = experienceID;
+        return 1;
     }
 
     public LSL_String llGetExperienceErrorMessage(LSL_Integer error)
@@ -19812,6 +20792,75 @@ public void llDetachFromAvatar()
 
         UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
         return rq.ToString();
+    }
+
+    // The ...SL wrappers answer synchronously with SL's CSV shape
+    // "1,<value>" on success and "0,<XP_ERROR>" on failure, unlike the
+    // async dataserver forms above.
+    private bool KeyValueSLAllowed()
+    {
+        return m_item.ExperienceID != UUID.Zero
+            && CheckExperienceAccessAtPos(m_host.AbsolutePosition, m_item.ExperienceID);
+    }
+
+    public LSL_String llCreateKeyValueSL(LSL_String key, LSL_String value)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        string create = World.ExperienceModule.CreateKeyValue(m_item.ExperienceID, key, value);
+        return create switch
+        {
+            "success" => new LSL_String("1," + (string)value),
+            "exists" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_STORAGE_EXCEPTION}"),
+            "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
+            _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
+        };
+    }
+
+    public LSL_String llReadKeyValueSL(LSL_String key)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        string get = World.ExperienceModule.GetKeyValue(m_item.ExperienceID, key);
+        return get is null
+            ? new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}")
+            : new LSL_String("1," + get);
+    }
+
+    public LSL_String llUpdateKeyValueSL(LSL_String key, LSL_String value, LSL_String check)
+    {
+        if (!KeyValueSLAllowed())
+            return new LSL_String($"0,{ScriptBaseClass.XP_ERROR_NO_EXPERIENCE}");
+
+        string update = World.ExperienceModule.UpdateKeyValue(m_item.ExperienceID, key, value, check == "1", string.Empty);
+        return update switch
+        {
+            "success" => new LSL_String("1," + (string)value),
+            "mismatch" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_RETRY_UPDATE}"),
+            "missing" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_KEY_NOT_FOUND}"),
+            "full" => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_QUOTA_EXCEEDED}"),
+            _ => new LSL_String($"0,{ScriptBaseClass.XP_ERROR_UNKNOWN_ERROR}"),
+        };
+    }
+
+    public LSL_Integer llClearKeyValue()
+    {
+        if (!KeyValueSLAllowed())
+            return -1;
+
+        try
+        {
+            foreach (string key in World.ExperienceModule.GetKeys(m_item.ExperienceID, 0, 10000))
+                World.ExperienceModule.DeleteKey(m_item.ExperienceID, key);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning("[LSL_Api]: llClearKeyValue failed: {0}", e.Message);
+            return -1;
+        }
     }
 
     public LSL_Key llKeysKeyValue(LSL_Integer first, LSL_Integer count)
@@ -20670,6 +21719,200 @@ public void llDetachFromAvatar()
         }
 
         return update;
+    }
+
+    // Region (pos -1,-1) changes need an estate owner, manager or god; parcel
+    // changes need the estate to allow parcel environments and the
+    // AllowEnvironment parcel right. A parcel with no environment of its
+    // own starts from a clone of the region's, so its first override can
+    // be created.
+    private int EnvironmentChangeTarget(LSL_Vector pos, out ILandObject parcel, out ViewerEnvironment env)
+    {
+        parcel = null;
+        env = null;
+        if (m_envModule is null)
+            return ScriptBaseClass.ENV_NO_ENVIRONMENT;
+
+        if (pos.x == -1f && pos.y == -1f)
+        {
+            if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
+                && !World.Permissions.IsGod(m_host.OwnerID))
+                return ScriptBaseClass.ENV_NO_PERMISSIONS;
+
+            env = m_envModule.GetRegionEnvironment()?.Clone();
+        }
+        else
+        {
+            parcel = World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
+            if (parcel?.LandData is null)
+                return ScriptBaseClass.ENV_NO_ENVIRONMENT;
+
+            if (!World.RegionInfo.EstateSettings.AllowEnvironmentOverride
+                || !World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.AllowEnvironment, true))
+                return ScriptBaseClass.ENV_NO_PERMISSIONS;
+
+            env = parcel.LandData.Environment?.Clone() ?? m_envModule.GetRegionEnvironment()?.Clone();
+        }
+
+        return env is null ? ScriptBaseClass.ENV_NO_ENVIRONMENT : ScriptBaseClass.ENV_OK;
+    }
+
+    private void StoreEnvironment(ILandObject parcel, ViewerEnvironment env)
+    {
+        if (parcel is null)
+            m_envModule.StoreOnRegion(env);
+        else
+            parcel.StoreEnvironment(env);
+
+        m_envModule.WindlightRefresh(0, parcel is null);
+    }
+
+    public LSL_List llGetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        LSL_List result = new();
+        if (m_envModule is null)
+            return result;
+
+        Vector3 query = new((float)pos.x, (float)pos.y, (float)pos.z);
+        for (int i = 0; i < paramList.Length; i++)
+        {
+            int param;
+            try { param = paramList.GetIntegerItem(i); }
+            catch { continue; }
+
+            switch (param)
+            {
+                case ScriptBaseClass.ENV_DAY_LENGTH:
+                    result.Add(new LSL_Integer(m_envModule.GetDayLength(query)));
+                    break;
+                case ScriptBaseClass.ENV_DAY_OFFSET:
+                    result.Add(new LSL_Integer(m_envModule.GetDayOffset(query)));
+                    break;
+                case ScriptBaseClass.SKY_SUN:
+                    result.Add(new LSL_Rotation(m_envModule.GetSunRot(query)));
+                    result.Add(new LSL_Float(1.0));
+                    result.Add(new LSL_Vector(m_envModule.GetSunDir(query)));
+                    break;
+                case ScriptBaseClass.SKY_MOON:
+                    result.Add(new LSL_Rotation(m_envModule.GetMoonRot(query)));
+                    result.Add(new LSL_Float(0.5));
+                    result.Add(new LSL_Float(1.0));
+                    result.Add(new LSL_Integer(1));
+                    result.Add(new LSL_Vector(m_envModule.GetMoonDir(query)));
+                    break;
+                case ScriptBaseClass.SKY_TRACKS:
+                    foreach (float altitude in m_envModule.GetRegionEnvironment()?.Altitudes ?? Array.Empty<float>())
+                        result.Add(new LSL_Float(altitude));
+                    break;
+                default:
+                    Error("llGetEnvironment", "unknown parameter " + param);
+                    break;
+            }
+        }
+        return result;
+    }
+
+    public LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList)
+    {
+        int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
+        if (check != ScriptBaseClass.ENV_OK)
+        {
+            if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
+                Error("llSetEnvironment", "insufficient permissions");
+            return check;
+        }
+
+        bool changed = false;
+        for (int i = 0; i + 1 < paramList.Length; i += 2)
+        {
+            int param;
+            try { param = paramList.GetIntegerItem(i); }
+            catch { continue; }
+
+            switch (param)
+            {
+                case ScriptBaseClass.ENV_DAY_LENGTH:
+                    try
+                    {
+                        int dayLength = paramList.GetIntegerItem(i + 1);
+                        if (dayLength >= 14400 && dayLength <= 604800)
+                        {
+                            env.DayLength = dayLength;
+                            changed = true;
+                        }
+                    }
+                    catch { }
+                    break;
+                case ScriptBaseClass.ENV_DAY_OFFSET:
+                    try
+                    {
+                        env.DayOffset = paramList.GetIntegerItem(i + 1);
+                        changed = true;
+                    }
+                    catch { }
+                    break;
+                default:
+                    Error("llSetEnvironment", "parameter " + param + " not yet supported for setting");
+                    break;
+            }
+        }
+
+        if (changed)
+        {
+            StoreEnvironment(parcel, env);
+            return ScriptBaseClass.ENV_OK;
+        }
+
+        // Nothing was applied: report the rule failure instead of a
+        // success that changed nothing.
+        return paramList.Length == 0 ? ScriptBaseClass.ENV_OK : ScriptBaseClass.ENV_INVALID_RULE;
+    }
+
+    public LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset)
+    {
+        // Loading an EEP settings asset by name or UUID is not implemented
+        // yet, so a request that names one is refused rather than reporting
+        // success for a replacement that never happened.
+        if (!string.IsNullOrEmpty(environment) && environment != ScriptBaseClass.NULL_KEY)
+        {
+            Error("llReplaceEnvironment", "EEP settings asset loading is not yet supported");
+            return ScriptBaseClass.ENV_INVALID_RULE;
+        }
+
+        int check = EnvironmentChangeTarget(pos, out ILandObject parcel, out ViewerEnvironment env);
+        if (check != ScriptBaseClass.ENV_OK)
+        {
+            if (check == ScriptBaseClass.ENV_NO_PERMISSIONS)
+                Error("llReplaceEnvironment", "insufficient permissions");
+            return check;
+        }
+
+        bool changed = false;
+        if (dayLength > 0)
+        {
+            env.DayLength = Math.Clamp(dayLength, 14400, 604800);
+            changed = true;
+        }
+        if (dayOffset != -1)
+        {
+            env.DayOffset = dayOffset;
+            changed = true;
+        }
+
+        if (changed)
+            StoreEnvironment(parcel, env);
+
+        return ScriptBaseClass.ENV_OK;
+    }
+
+    public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
+    {
+        ScriptedGroundTexture.SetLayer(World, m_host, texture, corner, message => Error("llSetGroundTexture", message));
+    }
+
+    public LSL_Integer llSetGroundTexture(LSL_List changes)
+    {
+        return ScriptedGroundTexture.Apply(World, m_host, changes.Data, message => Error("llSetGroundTexture", message));
     }
 
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
@@ -21708,6 +22951,11 @@ public void llDetachFromAvatar()
         return new LSL_Vector(Util.sRGBtoLinear((float)src.x), Util.sRGBtoLinear((float)src.y), Util.sRGBtoLinear((float)src.z));
     }
 
+    // SL's spelling of the same conversion; the wiki notes the name is a
+    // misnomer (LSL colour is Rec.709) but both spellings implement the
+    // sRGB formula.
+    public LSL_Vector llSRGB2Linear(LSL_Vector src) => llsRGB2Linear(src);
+
     public void llLinksetDataReset()
     {
         var rootPrim = m_host.ParentGroup.RootPart;
@@ -22028,15 +23276,14 @@ public void llDetachFromAvatar()
     /// <summary>
     /// One prim's SIT_FLAG_* word, for llGetLinkSitFlags and PRIM_SIT_FLAGS: SIT_TARGET, ALLOW_UNSIT and
     /// SCRIPTED_ONLY from the part (ALLOW_UNSIT and SCRIPTED_ONLY are the part properties PRIM_ALLOW_UNSIT and
-    /// PRIM_SCRIPTED_SIT_ONLY set and the region's sit path checks); NO_COLLIDE and NO_DAMAGE are always set, as a
-    /// seated avatar here neither collides nor takes damage.
+    /// PRIM_SCRIPTED_SIT_ONLY set and the region's sit path checks); NO_DAMAGE as set; NO_COLLIDE always, as a seated
+    /// avatar here does not collide.
     /// </summary>
     private int PartSitFlags(SceneObjectPart part)
     {
-        // Seated avatars never collide nor take damage here, whatever the script set. Second Life gives back what was set.
-        int flags = ScriptBaseClass.SIT_FLAG_NO_COLLIDE | ScriptBaseClass.SIT_FLAG_NO_DAMAGE;
+        int flags = ScriptBaseClass.SIT_FLAG_NO_COLLIDE | (part.SitFlagsStored & ScriptBaseClass.SIT_FLAG_NO_DAMAGE);
         if (m_results.SecondLife)
-            flags &= part.SitFlagsStored;
+            flags &= part.SitFlagsStored;   // Second Life gives back what was set
         if (part.IsSitTargetSet)
             flags |= ScriptBaseClass.SIT_FLAG_SIT_TARGET;
         if (part.AllowUnsit)
@@ -22048,24 +23295,14 @@ public void llDetachFromAvatar()
 
     /// <summary>
     /// Sets one prim's sit flags, for llSetLinkSitFlags and PRIM_SIT_FLAGS. ALLOW_UNSIT and SCRIPTED_ONLY take the
-    /// word's value; SIT_TARGET is read-only (SL). NO_COLLIDE and NO_DAMAGE are kept in SitFlagsStored, where Phlox
-    /// reads them, but change nothing here.
+    /// word's value; SIT_TARGET is read-only (SL). NO_COLLIDE and NO_DAMAGE are kept in SitFlagsStored; the first
+    /// changes nothing here, the second keeps damage to the object from the avatar on that seat.
     /// </summary>
     private static void SetPartSitFlags(SceneObjectPart part, int flags)
     {
         part.AllowUnsit = (flags & ScriptBaseClass.SIT_FLAG_ALLOW_UNSIT) != 0;
         part.ScriptedSitOnly = (flags & ScriptBaseClass.SIT_FLAG_SCRIPTED_ONLY) != 0;
         part.SitFlagsStored = flags & (ScriptBaseClass.SIT_FLAG_NO_COLLIDE | ScriptBaseClass.SIT_FLAG_NO_DAMAGE);
-    }
-
-    /// <summary>
-    /// llSetDamage-like PRIM_DAMAGE amount: the object's damage, which the scene's collision damage reads. SL limits
-    /// prim damage to 100; below 0 is held at 0 (the scene deals only damage above 0).
-    /// </summary>
-    private static void SetPartDamage(SceneObjectPart part, float damage)
-    {
-        if (part.ParentGroup is not null)
-            part.ParentGroup.Damage = Math.Clamp(damage, 0f, 100f);
     }
 
     public void llSetLinkSitFlags(LSL_Integer linknum, LSL_Integer flags)
@@ -22284,6 +23521,71 @@ public void llDetachFromAvatar()
             return;
         foreach (SceneObjectPart part in GetLinkParts(link.value))
             GltfMaterialOverride.Edit(part, face, o => { foreach (var edit in edits) edit(o); });
+    }
+
+    public LSL_String llGetMaterialOverride(LSL_Integer face, LSL_List paramList)
+    {
+        if (m_host.Shape?.RenderMaterials?.overrides is null)
+            return LSL_String.Empty;
+
+        foreach (var ovr in m_host.Shape.RenderMaterials.overrides)
+        {
+            if (face == ScriptBaseClass.ALL_SIDES || ovr.te_index == (byte)(int)face)
+            {
+                if (!string.IsNullOrEmpty(ovr.data))
+                    return ovr.data;
+            }
+        }
+        return LSL_String.Empty;
+    }
+
+    public LSL_List llGetLinkGLTFOverrides(LSL_Integer link, LSL_Integer face)
+    {
+        LSL_List result = new();
+        foreach (SceneObjectPart part in GetLinkParts(link))
+        {
+            if (part.Shape?.RenderMaterials?.overrides is null)
+                continue;
+
+            foreach (var ovr in part.Shape.RenderMaterials.overrides)
+            {
+                if (face != ScriptBaseClass.ALL_SIDES && ovr.te_index != (byte)(int)face)
+                    continue;
+
+                if (string.IsNullOrEmpty(ovr.data))
+                    continue;
+
+                try
+                {
+                    if (OSDParser.DeserializeLLSDNotation(ovr.data) is OSDMap map)
+                    {
+                        foreach (string key in map.Keys)
+                        {
+                            string readableKey = key switch
+                            {
+                                "bc" => "base_color",
+                                "mf" => "metallic_factor",
+                                "rf" => "roughness_factor",
+                                "ec" => "emissive_factor",
+                                "am" => "alpha_mode",
+                                "ac" => "alpha_cutoff",
+                                "ds" => "double_sided",
+                                _ => key,
+                            };
+                            result.Add(new LSL_String(readableKey));
+                            result.Add(new LSL_String(map[key].ToString()));
+                        }
+                    }
+                }
+                catch
+                {
+                    result.Add(new LSL_String("raw"));
+                    result.Add(new LSL_String(ovr.data));
+                }
+            }
+            break; // only first matching link part
+        }
+        return result;
     }
 
     /// <summary>
@@ -22676,7 +23978,7 @@ public void llDetachFromAvatar()
         return new(at > 0 ? 1 : -1, left, up);
     }
 
-    static string HMAC_SHA224(string key, string message)
+    static byte[] HMAC_SHA224(string key, string message)
     {
         const int blockSize = 64;
         byte[] keyBytes = Encoding.UTF8.GetBytes(key);
@@ -22685,7 +23987,7 @@ public void llDetachFromAvatar()
         {
             using (SHA224 sha224 = SHA224.Create())
             {
-                byte[] hashedBytes = sha224.ComputeHash(keyBytes);
+                keyBytes = sha224.ComputeHash(keyBytes);
             }
         }
 
@@ -22724,9 +24026,14 @@ public void llDetachFromAvatar()
 
         using (SHA224 sha224 = SHA224.Create())
         {
-            return Util.bytesToLowcaseHexString(sha224.ComputeHash(outer));
+            return sha224.ComputeHash(outer);
         }
     }
+
+    // Second Life returns llHMAC Base64-encoded (wiki llHMAC). YEngine has always returned lowercase hex, and
+    // OpenSim content relies on that, so the Second Life encoding is opt-in: [LL-Functions] SecondLifeHmac.
+    private string EncodeHmac(byte[] hash)
+        => m_secondLifeHmac ? Convert.ToBase64String(hash) : Util.bytesToLowcaseHexString(hash);
 
     public LSL_String llHMAC(LSL_String private_key, LSL_String message, LSL_String algo)
     {
@@ -22745,7 +24052,7 @@ public void llDetachFromAvatar()
                     hasher = new HMACSHA1(Encoding.UTF8.GetBytes(private_key));
                     break;
                 case "sha224":
-                    return HMAC_SHA224(private_key, message);
+                    return new LSL_String(EncodeHmac(HMAC_SHA224(private_key, message)));
 
                 case "sha256":
                     hasher = new HMACSHA256(Encoding.UTF8.GetBytes(private_key));
@@ -22773,10 +24080,128 @@ public void llDetachFromAvatar()
             {
                 hasher.Dispose();
             }
-            return new LSL_String(Util.bytesToLowcaseHexString(hashBytes));
+            return new LSL_String(EncodeHmac(hashBytes));
         }
         catch { }
         return new LSL_String();
+    }
+
+    private static bool TryGetRsaHashAlgorithm(string algorithm, out HashAlgorithmName hashAlgorithm)
+    {
+        switch (algorithm?.ToLowerInvariant())
+        {
+            case "sha1": hashAlgorithm = HashAlgorithmName.SHA1; return true;
+            case "sha256": hashAlgorithm = HashAlgorithmName.SHA256; return true;
+            case "sha384": hashAlgorithm = HashAlgorithmName.SHA384; return true;
+            case "sha512": hashAlgorithm = HashAlgorithmName.SHA512; return true;
+            default: hashAlgorithm = default; return false;
+        }
+    }
+
+    // .NET has no HashAlgorithmName for SHA224, so sign/verify it with a
+    // manual PKCS#1 v1.5 encoding over the repo's SHA224 implementation.
+    private static readonly byte[] Sha224DigestInfoPrefix =
+        { 0x30, 0x2a, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x02, 0x02, 0x04, 0x1c, 0x05, 0x00, 0x04, 0x1c };
+
+    private static byte[] Sha224Pkcs1Block(byte[] data, int keySizeBytes)
+    {
+        byte[] hash;
+        using (SHA224 sha224 = SHA224.Create())
+            hash = sha224.ComputeHash(data);
+
+        byte[] t = new byte[Sha224DigestInfoPrefix.Length + hash.Length];
+        Buffer.BlockCopy(Sha224DigestInfoPrefix, 0, t, 0, Sha224DigestInfoPrefix.Length);
+        Buffer.BlockCopy(hash, 0, t, Sha224DigestInfoPrefix.Length, hash.Length);
+
+        byte[] em = new byte[keySizeBytes];
+        em[0] = 0x00;
+        em[1] = 0x01;
+        for (int i = 2; i < keySizeBytes - t.Length - 1; i++)
+            em[i] = 0xFF;
+        em[keySizeBytes - t.Length - 1] = 0x00;
+        Buffer.BlockCopy(t, 0, em, keySizeBytes - t.Length, t.Length);
+        return em;
+    }
+
+    private static byte[] BigIntegerToFixedBytes(System.Numerics.BigInteger value, int length)
+    {
+        byte[] bytes = value.ToByteArray(isUnsigned: true, isBigEndian: true);
+        if (bytes.Length == length)
+            return bytes;
+        byte[] padded = new byte[length];
+        Buffer.BlockCopy(bytes, 0, padded, length - bytes.Length, bytes.Length);
+        return padded;
+    }
+
+    private static byte[] SignSha224(RSA rsa, byte[] data)
+    {
+        int keySizeBytes = (rsa.KeySize + 7) / 8;
+        RSAParameters parameters = rsa.ExportParameters(true);
+        System.Numerics.BigInteger n = new(parameters.Modulus, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger d = new(parameters.D, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger m = new(Sha224Pkcs1Block(data, keySizeBytes), isUnsigned: true, isBigEndian: true);
+        return BigIntegerToFixedBytes(System.Numerics.BigInteger.ModPow(m, d, n), keySizeBytes);
+    }
+
+    private static bool VerifySha224(RSA rsa, byte[] data, byte[] signature)
+    {
+        int keySizeBytes = (rsa.KeySize + 7) / 8;
+        if (signature.Length != keySizeBytes)
+            return false;
+
+        RSAParameters parameters = rsa.ExportParameters(false);
+        System.Numerics.BigInteger n = new(parameters.Modulus, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger e = new(parameters.Exponent, isUnsigned: true, isBigEndian: true);
+        System.Numerics.BigInteger m = new(signature, isUnsigned: true, isBigEndian: true);
+        byte[] recovered = BigIntegerToFixedBytes(System.Numerics.BigInteger.ModPow(m, e, n), keySizeBytes);
+        return recovered.AsSpan().SequenceEqual(Sha224Pkcs1Block(data, keySizeBytes));
+    }
+
+    public LSL_String llSignRSA(LSL_String private_key, LSL_String msg, LSL_String algorithm)
+    {
+        byte[] data = Encoding.UTF8.GetBytes(msg);
+        try
+        {
+            using RSA rsa = RSA.Create();
+            rsa.ImportFromPem(private_key);
+
+            byte[] signature;
+            if (((string)algorithm).ToLowerInvariant() == "sha224")
+                signature = SignSha224(rsa, data);
+            else if (TryGetRsaHashAlgorithm(algorithm, out HashAlgorithmName hashAlgorithm))
+                signature = rsa.SignData(data, hashAlgorithm, RSASignaturePadding.Pkcs1);
+            else
+                return new LSL_String(string.Empty);
+
+            return new LSL_String(Convert.ToBase64String(signature));
+        }
+        catch
+        {
+            return new LSL_String(string.Empty);
+        }
+    }
+
+    public LSL_Integer llVerifyRSA(LSL_String public_key, LSL_String msg, LSL_String signature, LSL_String algorithm)
+    {
+        byte[] data = Encoding.UTF8.GetBytes(msg);
+        try
+        {
+            using RSA rsa = RSA.Create();
+            rsa.ImportFromPem(public_key);
+            byte[] signatureBytes = Convert.FromBase64String(signature);
+
+            if (((string)algorithm).ToLowerInvariant() == "sha224")
+                return VerifySha224(rsa, data, signatureBytes) ? 1 : 0;
+
+            if (!TryGetRsaHashAlgorithm(algorithm, out HashAlgorithmName hashAlgorithm))
+                return 0;
+
+            return rsa.VerifyData(data, signatureBytes, hashAlgorithm, RSASignaturePadding.Pkcs1) ? 1 : 0;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 }
 
@@ -22802,6 +24227,17 @@ public class NotecardCache
         if (m_Notecards.TryGetValue(assetID, 30000, out string[] text))
             return text.Length;
         return -1;
+    }
+
+    /// <summary>
+    /// Returns all cached lines of a notecard, or null if the notecard is not cached.
+    /// A cached notecard with embedded items yields an empty array.
+    /// </summary>
+    public static string[] GetAllLines(UUID assetID)
+    {
+        if (m_Notecards.TryGetValue(assetID, 30000, out string[] text))
+            return text;
+        return null;
     }
 
     /// <summary>

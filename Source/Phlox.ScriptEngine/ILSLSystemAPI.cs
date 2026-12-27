@@ -802,7 +802,7 @@ namespace Phlox.ScriptEngine
         string iwSHA256String(string src);
         string llComputeHash(string src, string algorithm);
         string llSHA256String(string src, int nonce);
-        string llHMAC(string msg, string privateKey, string algorithm);
+        string llHMAC(string privateKey, string msg, string algorithm);
         string llGenerateKey();
         string llEscapeURL(string url);
         string llUnescapeURL(string url);
@@ -1004,7 +1004,7 @@ namespace Phlox.ScriptEngine
         int llReplaceAgentEnvironment(string agentID, float transition, string environment);
         string llGetExperienceErrorMessage(int error);
         void llSetAgentRot(Quaternion rot, int relative);
-        void llOpenFloater(string name, string url, LSLList paramList);
+        int llOpenFloater(string name, string url, LSLList paramList);
         void llCloseFloater(string name);
         int llSitOnLink(string agentID, int link);
         string llRezObjectWithParams(string inventory, LSLList paramList);
@@ -1018,6 +1018,7 @@ namespace Phlox.ScriptEngine
         void llMapBeacon(string agent, string text, Vector3 color);
         string llGetStartString();
         void llSetGroundTexture(string texture, int corner);
+        int llSetGroundTexture(LSLList changes);
         Vector3 llsRGB2Linear(Vector3 srgb);
         LSLList llListSortStrided(LSLList src, int stride, int stride_index, int ascending);
         string llSHA256String(string src);
@@ -1032,6 +1033,10 @@ namespace Phlox.ScriptEngine
         void llRequestExperiencePermissions(string agent, string name);
         int llAgentInExperience(string agent);
         LSLList llGetExperienceDetails(string experienceId);
+        void llClearExperience(string agentid, string experienceid);
+        void llClearExperiencePermissions(string agentid);
+        LSLList llGetExperienceList(string agentid);
+        int llSetExperienceKey(string experienceid);
         LSLList llGetPayPrice();
         Quaternion llGetAgentRot();
         string llGetGroundTexture(int corner);
