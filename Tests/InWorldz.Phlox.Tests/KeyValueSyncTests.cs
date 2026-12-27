@@ -9,6 +9,7 @@
 using System;
 using OpenMetaverse;
 using OpenSim.Framework;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Services.Interfaces;
 using Phlox.ScriptEngine;
 using Xunit;
@@ -34,6 +35,9 @@ public class KeyValueSyncTests
         public Rig()
         {
             H.Scene.RegisterModuleInterface<IExperienceService>(Store);
+            // the store answers only where the land allows the experience
+            ExperienceWithdrawnTests.ChangingEstate.Create(Experience, UUID.Random(), out IExperienceModule module);
+            H.Scene.RegisterModuleInterface(module);
             var item = new TaskInventoryItem
             {
                 ItemID = UUID.Random(), AssetID = UUID.Random(), Name = "script",
@@ -62,7 +66,7 @@ public class KeyValueSyncTests
         using var r = new Rig();
         // 600 two-byte characters: 600 chars, 1200 UTF-8 bytes, over the 1011-byte limit.
         string key = new string('é', 600);
-        Assert.Equal("0,13", r.Api.llCreateKeyValueSL(key, "v")); // XP_ERROR_STORAGE_EXCEPTION (bad key)
+        Assert.Equal("0,3", r.Api.llCreateKeyValueSL(key, "v")); // XP_ERROR_INVALID_PARAMETERS
         Assert.Equal(0, r.Store.GetKeyCount(r.Experience));
     }
 
