@@ -198,6 +198,10 @@ public class LSL_Api : ILSL_Api, IScriptApi
     protected bool m_restrictEmail = false;
     protected bool m_sameGroupNullKey = true;
     protected bool m_accountLevelAvatarsOnly = true;
+
+    /// <summary>[LL-Functions] CorrectedResults and SecondLifeResults.</summary>
+    protected ScriptResultSettings m_results = ScriptResultSettings.Default;
+    private int m_maxListensPerScript = 65;
     protected ISoundModule m_SoundModule = null;
 
     protected float m_avatarHeightCorrection = 0.2f;
@@ -540,6 +544,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
         // load limits for particular subsystems.
         IConfigSource seConfigSource = m_ScriptEngine.ConfigSource;
+        m_results = ScriptResultSettings.FromConfig(seConfigSource);
+        m_maxListensPerScript = seConfigSource?.Configs["LL-Functions"]?.GetInt("max_listens_per_script", 65) ?? 65;
 
         if (seConfigSource != null)
         {
@@ -994,7 +1000,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public LSL_Float llPow(double fbase, double fexponent)
     {
-        return (double)Math.Pow(fbase, fexponent);
+        double power = Math.Pow(fbase, fexponent);
+        return m_results.SecondLife ? (float)power : power;   // Second Life's floats end at 3.4e38
     }
 
     public LSL_Integer llAbs(LSL_Integer i)
@@ -1029,6 +1036,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     // Xantor 01/May/2008 fixed midpointrounding (2.5 becomes 3.0 instead of 2.0, default = ToEven)
     public LSL_Integer llRound(double f)
     {
+        if (m_results.Corrected)
+            return (int)ScriptResults.Round(f);
         return (int)Math.Round(f, MidpointRounding.AwayFromZero);
     }
 
@@ -1400,7 +1409,11 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (wComm is not null)
         { 
             _ = UUID.TryParse(ID, out UUID keyID);
-        return wComm.Listen(m_item.ItemID, m_host.UUID, channelID, name, keyID, msg);
+            int handle = wComm.Listen(m_item.ItemID, m_host.UUID, channelID, name, keyID, msg);
+            // Second Life stops the script. The region's own limit (max_listens_per_region) does not: it is OpenSimulator's.
+            if (handle < 0 && m_results.SecondLife && wComm.GetSerializationData(m_item.ItemID).Length / 7 >= m_maxListensPerScript)
+                throw new ScriptException("Too Many Listens");
+            return handle;
     }
         return -1;
     }
@@ -1725,6 +1738,10 @@ public class LSL_Api : ILSL_Api, IScriptApi
         };
     }
 
+    private static float SmallestSide(SceneObjectPart part) => MathF.Min(part.Scale.X, MathF.Min(part.Scale.Y, part.Scale.Z));
+
+    private static float LargestSide(SceneObjectPart part) => MathF.Max(part.Scale.X, MathF.Max(part.Scale.Y, part.Scale.Z));
+
     public LSL_Integer llScaleByFactor(double scaling_factor)
     {
         SceneObjectGroup group = m_host.ParentGroup;
@@ -1743,6 +1760,15 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (group.RootPart.KeyframeMotion is not null)
             return ScriptBaseClass.FALSE;
 
+        if (m_results.SecondLife)
+        {
+            foreach (SceneObjectPart part in group.Parts)
+            {
+                if (SmallestSide(part) * scaling_factor < 0.01 || LargestSide(part) * scaling_factor > 64.0)
+                    return ScriptBaseClass.FALSE;
+            }
+        }
+
         return group.GroupResize(scaling_factor) ? 1 : 0;
     }
 
@@ -1753,6 +1779,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (group is null || group.IsDeleted || group.inTransit)
             return 1.0f;
 
+        if (m_results.SecondLife)
+            return new LSL_Float(ScriptResults.MaxScaleFactor(group));
+
         return (LSL_Float)group.GetMaxGroupResizeScale();
     }
 
@@ -1762,6 +1791,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
         if (group is null || group.IsDeleted || group.inTransit)
             return 1.0f;
+
+        if (m_results.SecondLife)
+            return new LSL_Float(ScriptResults.MinScaleFactor(group));
 
         return (LSL_Float)group.GetMinGroupResizeScale();
     }
@@ -1777,6 +1809,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
             return;
 
         Vector3 scale = lscale;
+        if (m_results.SecondLife)
+            scale.Clamp(0.01f, 64f);
         PhysicsActor pa = part.ParentGroup.RootPart.PhysActor;
         if (pa != null && pa.IsPhysical)
             scale.Clamp(World.m_minPhys, World.m_maxPhys);
@@ -1824,7 +1858,11 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
             return;
 
-        m_host.SetFaceColorAlpha(face, color, null);
+        byte[] before = m_results.SecondLife && HasFace(part, face) ? part.Shape.TextureEntry : null;
+        part.SetFaceColorAlpha(face, color, null);
+        // Second Life tells of the colour a prim already had too.
+        if (before is not null && before.AsSpan().SequenceEqual(part.Shape.TextureEntry))
+            part.TriggerScriptChangedEvent(Changed.COLOR);
     }
 
     public void llSetContentType(LSL_Key reqid, LSL_Integer type)
@@ -2028,9 +2066,13 @@ public class LSL_Api : ILSL_Api, IScriptApi
          }
      }
 
+    private static bool HasFace(SceneObjectPart part, int face) =>
+        face == ScriptBaseClass.ALL_SIDES || (face >= 0 && face < GetNumberOfSides(part));
+
     public LSL_Float llGetAlpha(int face)
     {
-
+        if (m_results.SecondLife && !HasFace(m_host, face))
+            return 1.0;
         return GetAlpha(m_host, face);
     }
 
@@ -2185,7 +2227,7 @@ public class LSL_Api : ILSL_Api, IScriptApi
     /// <param name="intensity"></param>
     /// <param name="radius"></param>
     /// <param name="falloff"></param>
-    protected static void SetPointLight(SceneObjectPart part, bool light, LSL_Vector color, float intensity, float radius, float falloff)
+    protected void SetPointLight(SceneObjectPart part, bool light, LSL_Vector color, float intensity, float radius, float falloff)
     {
         if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
             return;
@@ -2195,9 +2237,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (light)
         {
             pbs.LightEntry = true;
-            pbs.LightColorR = Utils.Clamp((float)color.x, 0.0f, 1.0f);
-            pbs.LightColorG = Utils.Clamp((float)color.y, 0.0f, 1.0f);
-            pbs.LightColorB = Utils.Clamp((float)color.z, 0.0f, 1.0f);
+            pbs.LightColorR = m_results.SecondLife ? ScriptResults.ColorByte((float)color.x) : Utils.Clamp((float)color.x, 0.0f, 1.0f);
+            pbs.LightColorG = m_results.SecondLife ? ScriptResults.ColorByte((float)color.y) : Utils.Clamp((float)color.y, 0.0f, 1.0f);
+            pbs.LightColorB = m_results.SecondLife ? ScriptResults.ColorByte((float)color.z) : Utils.Clamp((float)color.z, 0.0f, 1.0f);
             pbs.LightIntensity = Utils.Clamp(intensity, 0.0f, 1.0f);
             pbs.LightRadius = Utils.Clamp(radius, 0.1f, 20.0f);
             pbs.LightFalloff = Utils.Clamp(falloff, 0.01f, 2.0f);
@@ -2213,6 +2255,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public LSL_Vector llGetColor(int face)
     {
+        // Second Life takes a face that is not there for white and solid.
+        if (m_results.SecondLife && !HasFace(m_host, face))
+            return new LSL_Vector(1.0, 1.0, 1.0);
         return GetColor(m_host, face);
     }
 
@@ -3154,6 +3199,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     /// </summary>
     public LSL_String llGetSubString(string src, int start, int end)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.SubString(src, start, end, true);
         // Normalize indices (if negative).
         // After normlaization they may still be
         // negative, but that is now relative to
@@ -3246,6 +3293,8 @@ public class LSL_Api : ILSL_Api, IScriptApi
     /// </summary>
     public LSL_String llDeleteSubString(string src, int start, int end)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.SubString(src, start, end, false);
 
         // Normalize indices (if negative).
         // After normlaization they may still be
@@ -3327,6 +3376,9 @@ public class LSL_Api : ILSL_Api, IScriptApi
     // this is actually wrong. according to SL wiki, this function should not support negative indexes.
     public LSL_String llInsertString(string dest, int index, string src)
     {
+        // Second Life puts the text at the start for every position below 0.
+        if (m_results.SecondLife)
+            return ScriptResults.Insert(dest ?? string.Empty, index, src ?? string.Empty, true);
         if(string.IsNullOrEmpty(src))
             return dest;
 
@@ -3379,11 +3431,16 @@ public class LSL_Api : ILSL_Api, IScriptApi
 
     public LSL_String llToUpper(string src)
     {
+        if (m_results.Corrected)
+            return src.ToUpperInvariant();
         return src.ToUpper();
     }
 
     public LSL_String llToLower(string src)
     {
+        // The invariant culture, so that the operating system's language does not change the answer.
+        if (m_results.Corrected)
+            return src.ToLowerInvariant();
         return src.ToLower();
     }
 
@@ -4612,6 +4669,8 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llStringLength(string str)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.Length(str);
         if(str == null || str.Length <= 0)
             return 0;
         return str.Length;
@@ -5241,6 +5300,9 @@ public void llDetachFromAvatar()
  
     public LSL_String llGetLinkName(int linknum)
     {
+        // As Halcyon and Second Life: a single prim is link 0, not 1.
+        if (m_results.SecondLife && linknum == 1 && m_host.ParentGroup.PrimCount == 1)
+            return ScriptBaseClass.NULL_KEY;
         ISceneEntity entity = GetLinkEntity(m_host, linknum);
         return (entity is null) ? ScriptBaseClass.NULL_KEY : entity.Name;
     }
@@ -5279,7 +5341,7 @@ public void llDetachFromAvatar()
             return String.Empty;
         }
         keys.Sort();
-        if (keys.Count > number)
+        if (number >= 0 && keys.Count > number)
         {
             return (string)keys[number];
         }
@@ -5551,12 +5613,19 @@ public void llDetachFromAvatar()
         {
             Error("llRequestAgentData","Invalid UUID passed to llRequestAgentData.");
         }
-        return string.Empty;
+        return m_results.SecondLife ? UUID.Random().ToString() : string.Empty;
     }
 
     //bad if lm is HG
     public LSL_Key llRequestInventoryData(LSL_String name)
     {
+        if (m_results.SecondLife && m_host.Inventory.GetInventoryItem(name, 3) is null)
+        {
+            Error("llRequestInventoryData", "No landmark named '" + name + "'");
+            ScriptSleep(m_sleepMsOnRequestInventoryData);
+            return ScriptBaseClass.NULL_KEY;
+        }
+
         void act(string eventID)
         {
             string reply = string.Empty;
@@ -5602,7 +5671,7 @@ public void llDetachFromAvatar()
             if (user is not null)
                 return user.Health;
         }
-        return new LSL_Float(-1.0);
+        return new LSL_Float(m_results.SecondLife ? 0.0 : -1.0);
     }
 
     public void llTeleportAgentHome(string agent)
@@ -6083,6 +6152,9 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llGetLinkNumberOfSides(int link)
     {
+        // A single prim has only link 0 in Second Life.
+        if (m_results.SecondLife && link > 0 && m_host.ParentGroup.PrimCount == 1)
+            return 0;
 
         SceneObjectPart linkedPart;
 
@@ -6093,7 +6165,7 @@ public void llDetachFromAvatar()
         else
             linkedPart = m_host.ParentGroup.GetLinkNumPart(link);
 
-        return GetNumberOfSides(linkedPart);
+        return linkedPart is null ? 0 : GetNumberOfSides(linkedPart);
     }
 
     public LSL_Integer llGetNumberOfSides()
@@ -6251,7 +6323,9 @@ public void llDetachFromAvatar()
             return -1;
         if (string.IsNullOrEmpty(pattern))
             return 0;
-        return source.IndexOf(pattern);
+        if (m_results.SecondLife)
+            return ScriptResults.IndexOf(source, pattern);
+        return m_results.Corrected ? source.IndexOf(pattern, StringComparison.Ordinal) : source.IndexOf(pattern);
     }
 
     public LSL_Key llGetOwnerKey(string id)
@@ -6277,11 +6351,15 @@ public void llDetachFromAvatar()
 
     public LSL_List llListSort(LSL_List src, int stride, int ascending)
     {
+        if (m_results.SecondLife && ScriptResults.SortAsSecondLife(src.Data, stride, 0, ascending == 1) is { } sorted)
+            return new LSL_List(sorted);
         return src.Sort(stride, ascending == 1);
     }
 
     public LSL_List llListSortStrided(LSL_List src, int stride, int stride_index, int ascending)
     {
+        if (m_results.SecondLife && ScriptResults.SortAsSecondLife(src.Data, stride, stride_index, ascending == 1) is { } sorted)
+            return new LSL_List(sorted);
         return src.Sort(stride, stride_index, ascending == 1);
     }
 
@@ -6421,6 +6499,9 @@ public void llDetachFromAvatar()
 
         if(item is LSL_Vector vec)
             return vec;
+        // Second Life does not read a vector out of a string here.
+        if (m_results.SecondLife)
+            return LSL_Vector.Zero;
         if (item is LSL_String lsv)
             return new LSL_Vector(lsv);
         if (item is string sv) // xengine sees string
@@ -6441,6 +6522,8 @@ public void llDetachFromAvatar()
 
         if (item is LSL_Rotation rot)
             return rot;
+        if (m_results.SecondLife)
+            return LSL_Rotation.Identity;
         if (item is LSL_String lls)
             return new LSL_Rotation(lls);
         if (item is string ls) // xengine sees string)
@@ -6515,6 +6598,14 @@ public void llDetachFromAvatar()
 
     public LSL_List llCSV2List(string src)
     {
+        if (m_results.SecondLife)
+        {
+            LSL_List entries = new();
+            foreach (string entry in ScriptResults.CsvToList(src ?? string.Empty, true))
+                entries.Add(new LSL_String(entry));
+            return entries;
+        }
+
         LSL_List result = new();
         int parens = 0;
         int start  = 0;
@@ -6788,7 +6879,7 @@ public void llDetachFromAvatar()
                 return World.RegionInfo.RegionSettings.AgentLimit.ToString();
 
             case "dynamic_pathfinding":
-                return "0";
+                return m_results.SecondLife ? "disabled" : "0";   // Second Life says enabled or disabled
 
             case "estate_id":
                 return World.RegionInfo.EstateSettings.EstateID.ToString();
@@ -6930,6 +7021,8 @@ public void llDetachFromAvatar()
     /// </returns>
     public LSL_Integer llListFindList(LSL_List lsrc, LSL_List ltest)
     {
+        if (lsrc.Length == 0 && ltest.Length == 0 && m_results.Corrected)
+            return 0;
         int srclen = lsrc.Length;
         int testlen = ltest.Length;
         if (srclen == 0)
@@ -7116,7 +7209,7 @@ public void llDetachFromAvatar()
 
     public void llSetObjectName(string name)
     {
-        m_host.Name = name ?? String.Empty;
+        m_host.Name = m_results.SecondLife ? ScriptResults.ObjectText(name, 63) : name ?? String.Empty;
     }
 
     public LSL_String llGetDate()
@@ -7301,6 +7394,9 @@ public void llDetachFromAvatar()
 
     public LSL_String llGetAgentLanguage(LSL_Key id)
     {
+        if (m_results.SecondLife && !(UUID.TryParse(id, out UUID avatar) && World.TryGetScenePresence(avatar, out ScenePresence _)))
+            return LSL_String.Empty;
+
         // This should only return a value if the avatar is in the same region, but eh. idc.
         if (World.AgentPreferencesService == null)
         {
@@ -7698,7 +7794,8 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llSameGroup(string id)
     {
-        if (!UUID.TryParse(id, out UUID uuid))
+        // Text that is not a key counts as NULL_KEY in Second Life.
+        if (!UUID.TryParse(id, out UUID uuid) && !m_results.SecondLife)
             return 0;
 
         // SL: an object with no group is in the same group as NULL_KEY (https://wiki.secondlife.com/wiki/LlSameGroup).
@@ -8851,6 +8948,8 @@ public void llDetachFromAvatar()
     public void llSetRemoteScriptAccessPin(int pin)
     {
         m_host.ScriptAccessPin = pin;
+        if (m_results.SecondLife)
+            ScriptSleep(200);
     }
 
     public void llRemoteLoadScriptPin(string target, string name, int pin, int running, int start_param)
@@ -10932,7 +11031,7 @@ public void llDetachFromAvatar()
                         try
                         {
                             string primName = rules.GetStrictStringItem(idx++);
-                            part.Name = primName;
+                            part.Name = m_results.SecondLife ? ScriptResults.ObjectText(primName, 63) : primName;
                         }
                         catch(InvalidCastException)
                         {
@@ -10946,7 +11045,7 @@ public void llDetachFromAvatar()
                         try
                         {
                             string primDesc = rules.GetStrictStringItem(idx++);
-                            part.Description = primDesc;
+                            part.Description = m_results.SecondLife ? ScriptResults.ObjectText(primDesc, 127) : primDesc;
                         }
                         catch(InvalidCastException)
                         {
@@ -11142,12 +11241,12 @@ public void llDetachFromAvatar()
                         break;
 
                     case ScriptBaseClass.PRIM_HEALTH:
-                        // [ PRIM_HEALTH, float health ]: the scene keeps no prim health; accepted and dropped
+                        // [ PRIM_HEALTH, float health ]: kept until the region restarts
                         if (remain < 1)
                             return new LSL_List();
                         try
                         {
-                            rules.GetStrictFloatItem(idx++);
+                            part.Health = rules.GetStrictFloatItem(idx++);
                         }
                         catch (InvalidCastException)
                         {
@@ -11560,7 +11659,8 @@ public void llDetachFromAvatar()
             {
                 if (part.ParentGroup != null && !part.ParentGroup.IsDeleted)
                 {
-                    part.TriggerScriptChangedEvent(Changed.TEXTURE);
+                    if (!m_results.SecondLife)
+                        part.TriggerScriptChangedEvent(Changed.TEXTURE);
                     part.ScheduleFullUpdate();
                     part.ParentGroup.HasGroupChanged = true;
                 }
@@ -11885,6 +11985,8 @@ public void llDetachFromAvatar()
 
     public LSL_String llBase64ToString(string str)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.Base64ToText(str ?? string.Empty);
         try
         {
             byte[] b = Convert.FromBase64String(str);
@@ -11905,11 +12007,15 @@ public void llDetachFromAvatar()
 
     public LSL_Float llLog10(double val)
     {
+        if (m_results.Corrected && !(val > 0.0))
+            return 0.0;
         return (double)Math.Log10(val);
     }
 
     public LSL_Float llLog(double val)
     {
+        if (m_results.Corrected)
+            return ScriptResults.Log(val);
         return (double)Math.Log(val);
     }
 
@@ -11996,7 +12102,7 @@ public void llDetachFromAvatar()
 
     public void llSetObjectDesc(string desc)
     {
-        m_host.Description = desc ?? String.Empty;
+        m_host.Description = m_results.SecondLife ? ScriptResults.ObjectText(desc, 127) : desc ?? String.Empty;
     }
 
     public LSL_Key llGetCreator()
@@ -12032,6 +12138,8 @@ public void llDetachFromAvatar()
         // If the ID is not valid, return null result
         if (!UUID.TryParse(obj, out UUID objID) || objID.IsZero())
         {
+            if (m_results.SecondLife)
+                return result;
             result.Add(new LSL_Vector());
             result.Add(new LSL_Vector());
             return result;
@@ -12147,6 +12255,9 @@ public void llDetachFromAvatar()
 
     public LSL_List llGetPrimitiveParams(LSL_List rules)
     {
+        if (m_results.SecondLife)
+            ScriptSleep(200);
+
         LSL_List result = new();
 
         LSL_List remaining = GetPrimParams(m_host, rules, ref result);
@@ -12215,6 +12326,11 @@ public void llDetachFromAvatar()
         {
             int code = rules.GetIntegerItem(idx++);
             int remain = rules.Length - idx;
+            if (m_results.SecondLife && ScriptResults.IsUnknownGetter(code))
+            {
+                ReportError(ScriptResults.UnknownGetterError(idx - 1));
+                return new LSL_List();
+            }
 
             switch (code)
             {
@@ -12572,6 +12688,15 @@ public void llDetachFromAvatar()
 
                 case ScriptBaseClass.PRIM_POINT_LIGHT:
                     shape = part.Shape;
+                    if (m_results.SecondLife && !shape.LightEntry)   // no light: no colour or range either
+                    {
+                        res.Add(new LSL_Integer(0));
+                        res.Add(new LSL_Vector(0.0, 0.0, 0.0));
+                        res.Add(new LSL_Float(0.0));
+                        res.Add(new LSL_Float(0.0));
+                        res.Add(new LSL_Float(0.0));
+                        break;
+                    }
 
                     if (shape.LightEntry)
                         res.Add(new LSL_Integer(1));              // active
@@ -12714,12 +12839,13 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_HEALTH:
-                    // SL: objects start with 0 health; the scene keeps none
-                    res.Add(new LSL_Float(0.0));
+                    // SL: objects start with 0 health
+                    res.Add(new LSL_Float(m_results.Corrected ? part.Health : 0f));
                     break;
 
                 case ScriptBaseClass.PRIM_CLICK_ACTION:
-                    res.Add(new LSL_Integer(part.ClickAction));
+                    if (!m_results.SecondLife || remain == 0)   // Second Life leaves it out unless it is the last rule
+                        res.Add(new LSL_Integer(part.ClickAction));
                     break;
 
                 case ScriptBaseClass.PRIM_COLLISION_SOUND:
@@ -12937,11 +13063,11 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_CURRENT_URL:
-                    res.Add(new LSL_String(me.CurrentURL));
+                    res.Add(new LSL_String(me.CurrentURL ?? string.Empty));
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_HOME_URL:
-                    res.Add(new LSL_String(me.HomeURL));
+                    res.Add(new LSL_String(me.HomeURL ?? string.Empty));
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_AUTO_LOOP:
@@ -12977,7 +13103,7 @@ public void llDetachFromAvatar()
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_WHITELIST:
-                    string[] urls = (string[])me.WhiteList.Clone();
+                    string[] urls = (string[])me.WhiteList?.Clone() ?? [];
 
                     for (int j = 0; j < urls.Length; j++)
                         urls[j] = Uri.EscapeDataString(urls[j]);
@@ -13037,7 +13163,11 @@ public void llDetachFromAvatar()
 
         MediaEntry me = module.GetMediaEntry(part, face);
         if (null == me)
+        {
             me = new MediaEntry();
+            if (m_results.SecondLife)   // everyone may use and control new media
+                me.InteractPermissions = me.ControlPermissions = MediaPermission.All;
+        }
 
         int i = 0;
 
@@ -13089,10 +13219,14 @@ public void llDetachFromAvatar()
 
                 case ScriptBaseClass.PRIM_MEDIA_WIDTH_PIXELS:
                     me.Width = rules.GetIntegerItem(i++);
+                    if (m_results.SecondLife && me.Width is < 0 or > ScriptResults.MaxMediaPixels)
+                        return ScriptBaseClass.LSL_STATUS_BOUNDS_ERROR;
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_HEIGHT_PIXELS:
                     me.Height = rules.GetIntegerItem(i++);
+                    if (m_results.SecondLife && me.Height is < 0 or > ScriptResults.MaxMediaPixels)
+                        return ScriptBaseClass.LSL_STATUS_BOUNDS_ERROR;
                     break;
 
                 case ScriptBaseClass.PRIM_MEDIA_WHITELIST_ENABLE:
@@ -13354,6 +13488,9 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llBase64ToInteger(string str)
     {
+        // "AQ==" is a whole number too: the "=" are not part of its digits.
+        if (m_results.Corrected)
+            str = str?.TrimEnd('=');
         if (str is null || str.Length < 2 || str.Length > 8)
             return 0;
 
@@ -13475,17 +13612,22 @@ public void llDetachFromAvatar()
 
     public LSL_List llParseStringKeepNulls(string src, LSL_List separators, LSL_List spacers)
     {
+        if (string.IsNullOrEmpty(src) && m_results.Corrected)
+            return new LSL_List(new LSL_String(string.Empty));
         return ParseString2List(src, separators, spacers, true);
     }
 
-    private static LSL_List ParseString2List(string src, LSL_List separators, LSL_List spacers, bool keepNulls)
+    private static bool IsText(object item) => item is LSL_String or string;
+
+    private LSL_List ParseString2List(string src, LSL_List separators, LSL_List spacers, bool keepNulls)
     {
         if(string.IsNullOrEmpty(src) || separators == null || spacers == null)
             return new LSL_List();
 
-        object[]     separray  = separators.Data;
-        object[]     spcarray  = spacers.Data;
-        string[]     delarray  = new string[separators.Length + spacers.Length];
+        // Second Life only uses the separators and spacers that are strings.
+        object[]     separray  = m_results.SecondLife ? Array.FindAll(separators.Data, IsText) : separators.Data;
+        object[]     spcarray  = m_results.SecondLife ? Array.FindAll(spacers.Data, IsText) : spacers.Data;
+        string[]     delarray  = new string[separray.Length + spcarray.Length];
 
         string[]     outarray  = new string[2 * src.Length + 1];
 
@@ -13497,7 +13639,7 @@ public void llDetachFromAvatar()
          */
         int dellen = 0;
         int outlen = 0;
-        for (int i = 0; i < separators.Length; i ++)
+        for (int i = 0; i < separray.Length; i ++)
         {
             d = separray[i].ToString();
             if (d.Length > 0)
@@ -13507,7 +13649,7 @@ public void llDetachFromAvatar()
         }
         int seplen = dellen;
 
-        for (int i = 0; i < spacers.Length; i ++)
+        for (int i = 0; i < spcarray.Length; i ++)
         {
             d = spcarray[i].ToString();
             if (d.Length > 0)
@@ -13646,6 +13788,9 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llGetObjectPermMask(int mask)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.SecondLifePermissions(m_host, null, false, mask);
+
         return mask switch
         {
             ScriptBaseClass.MASK_BASE => (LSL_Integer)PermissionMaskToLSLPerm(m_host.BaseMask),
@@ -13705,6 +13850,8 @@ public void llDetachFromAvatar()
     {
 
         TaskInventoryItem item = m_host.Inventory.GetInventoryItem(itemName);
+        if (m_results.SecondLife)
+            return ScriptResults.SecondLifePermissions(m_host, item, true, mask);
         if (item is null)
             return -1;
 
@@ -13775,7 +13922,7 @@ public void llDetachFromAvatar()
         if (item is null)
         {
             Error("llGetInventoryCreator", $"Can't find item '{itemName}'");
-            return string.Empty;
+            return m_results.SecondLife ? ScriptBaseClass.NULL_KEY : string.Empty;
         }
 
         return item.CreatorID.ToString();
@@ -14419,8 +14566,12 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llModPow(int a, int b, int c)
     {
+        // Second Life no longer pauses the script for it.
+        if (!m_results.SecondLife)
+            ScriptSleep(m_sleepMsOnModPow);
+        if (m_results.Corrected)
+            return ScriptResults.ModPow(a, b, c);
         Math.DivRem((long)Math.Pow(a, b), c, out long tmp);
-        ScriptSleep(m_sleepMsOnModPow);
         return (int)tmp;
     }
 
@@ -14572,6 +14723,8 @@ public void llDetachFromAvatar()
 
     public LSL_String llEscapeURL(string url)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.EscapeUrl(url ?? string.Empty);
         try
         {
             return Uri.EscapeDataString(url);
@@ -14584,6 +14737,8 @@ public void llDetachFromAvatar()
 
     public LSL_String llUnescapeURL(string url)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.UnescapeUrl(url ?? string.Empty);
         try
         {
             return Uri.UnescapeDataString(url);
@@ -14927,6 +15082,20 @@ public void llDetachFromAvatar()
 
     public LSL_Float llListStatistics(int operation, LSL_List src)
     {
+        if (m_results.Corrected)
+        {
+            // As LSL_List counts them, a string that holds a number is one too. Second Life leaves strings out.
+            List<double> numbers = new(src.Length);
+            foreach (object item in src.Data)
+            {
+                if ((item is not (LSL_String or string) || !m_results.SecondLife) &&
+                        double.TryParse(item.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
+                    numbers.Add(number);
+            }
+            numbers.Sort();
+            return ScriptResults.Statistics(operation, numbers, !m_results.SecondLife);
+        }
+
         return operation switch
         {
             ScriptBaseClass.LIST_STAT_RANGE => (LSL_Float)src.Range(),
@@ -15212,11 +15381,24 @@ public void llDetachFromAvatar()
         if(httpScriptMod == null)
             return string.Empty;
 
+        SecondLifeHttpRequest secondLife = httpScriptMod.SecondLifeHttpOut
+            ? SecondLifeHttpRequest.Read(url, Array.ConvertAll(parameters.Data, o => o.ToString()),
+                i => parameters.Data[i] is LSL_Integer or int) : null;
+
         if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID, m_item.ItemID))
         {
+            if (secondLife is { ExtendedError: true })
+                return RefusedHttpRequest(httpScriptMod, SecondLifeHttpRequest.Throttled);
             if (HttpVerboseThrottle(parameters))
                 ReportError("llHTTPRequest", "request throttled: too many HTTP requests from this object or owner.");
             return ScriptBaseClass.NULL_KEY;
+        }
+
+        if (secondLife?.Refused is { } refused)
+        {
+            if (refused.Message is not null)
+                ReportError(refused.Message);
+            return secondLife.AnswersRefusal ? RefusedHttpRequest(httpScriptMod, refused) : ScriptBaseClass.NULL_KEY;
         }
 
         if(!Uri.TryCreate(url, UriKind.Absolute, out Uri m_checkuri))
@@ -15237,12 +15419,12 @@ public void llDetachFromAvatar()
             return string.Empty;
         }
 
-        Dictionary<string, string> httpHeaders = new();
-        List<string> param = new();
+        Dictionary<string, string> httpHeaders = secondLife?.Headers ?? new();
+        List<string> param = secondLife?.Parameters ?? new();
         int nCustomHeaders = 0;
         int flag;
 
-        for (int i = 0; i < parameters.Data.Length; i += 2)
+        for (int i = 0; secondLife is null && i < parameters.Data.Length; i += 2)
         {
             object di = parameters.Data[i];
             if(di is LSL_Integer li )
@@ -15255,6 +15437,12 @@ public void llDetachFromAvatar()
             {
                 Error("llHTTPRequest", "Parameter " + i.ToString() + " is an invalid flag");
                 ScriptSleep(200);
+                return string.Empty;
+            }
+
+            if (i + 1 >= parameters.Data.Length)
+            {
+                Error("llHTTPRequest", "Parameter " + i.ToString() + " has no value");
                 return string.Empty;
             }
 
@@ -15432,6 +15620,10 @@ public void llDetachFromAvatar()
         return reqID.IsZero() ? string.Empty : reqID.ToString();
     }
 
+    /// <summary>HTTP_EXTENDED_ERROR: the script hears why its request was refused in an http_response.</summary>
+    private LSL_Key RefusedHttpRequest(IHttpRequestModule module, SecondLifeHttpRequest.Refusal why) =>
+        module.AnswerRefusedRequest(m_host.LocalId, m_item.ItemID, why.Status, why.Body).ToString();
+
     public void llHTTPResponse(LSL_Key id, int status, string body)
     {
         // Partial implementation: support for parameter flags needed
@@ -15560,6 +15752,12 @@ public void llDetachFromAvatar()
 
     public LSL_List llGetParcelDetails(LSL_Vector pos, LSL_List param)
     {
+        // Second Life takes a position outside the region to its nearest edge.
+        if (m_results.SecondLife)
+            pos = new LSL_Vector(
+                Math.Clamp(pos.x, 0.0, World.RegionInfo.RegionSizeX - 1.0),
+                Math.Clamp(pos.y, 0.0, World.RegionInfo.RegionSizeY - 1.0), pos.z);
+
         ILandObject parcel = World.LandChannel.GetLandObject(pos);
         if (parcel is null)
             return new LSL_List(0);
@@ -15579,7 +15777,7 @@ public void llDetachFromAvatar()
             if (o is not LSL_Integer io)
             {
                 Error("GetParcelDetails", $"Unknown parameter {o}");
-                return new LSL_List(0);
+                return m_results.SecondLife ? new LSL_List() : new LSL_List(0);
             }
 
             switch (io.value)
@@ -15637,7 +15835,7 @@ public void llDetachFromAvatar()
                     break;
                 default:
                     Error("GetParcelDetails", $"Unknown parameter {io.value}");
-                    return new LSL_List(0);
+                    return m_results.SecondLife ? new LSL_List() : new LSL_List(0);
             }
         }
         return ret;
@@ -15665,7 +15863,10 @@ public void llDetachFromAvatar()
             int? nAnimated = null;
             foreach (object o in args.Data)
             {
-                switch (int.Parse(o.ToString()))
+                int detail = int.Parse(o.ToString());
+                if (AddCombatAndPermissionDetails(ret, detail, null, av))
+                    continue;
+                switch (detail)
                 {
                     case ScriptBaseClass.OBJECT_NAME:
                         ret.Add(new LSL_String($"{av.Firstname} {av.Lastname}"));
@@ -15922,7 +16123,10 @@ public void llDetachFromAvatar()
         {
             foreach (object o in args.Data)
             {
-                switch (int.Parse(o.ToString()))
+                int detail = int.Parse(o.ToString());
+                if (AddCombatAndPermissionDetails(ret, detail, obj, null))
+                    continue;
+                switch (detail)
                 {
                     case ScriptBaseClass.OBJECT_NAME:
                         ret.Add(new LSL_String(obj.Name));
@@ -15987,7 +16191,7 @@ public void llDetachFromAvatar()
                         // The value returned in SL for mono scripts is 65536 * number of active scripts
                         // and 16384 * number of active scripts for LSO. since llGetFreememory
                         // is coded to give the LSO value use it here
-                        ret.Add(new LSL_Integer(obj.ParentGroup.RunningScriptCount() * 16384));
+                        ret.Add(new LSL_Integer(obj.ParentGroup.RunningScriptCount() * (m_results.SecondLife ? 65536 : 16384)));
                         break;
                     case ScriptBaseClass.OBJECT_SCRIPT_TIME:
                         // Average cpu time in seconds per simulator frame expended on all scripts in the object
@@ -16064,7 +16268,9 @@ public void llDetachFromAvatar()
                         ret.Add(new LSL_Float(-1));
                         break;
                     case ScriptBaseClass.OBJECT_LAST_OWNER_ID:
-                        ret.Add(new LSL_Key(obj.ParentGroup.LastOwnerID.ToString()));
+                        // NULL_KEY in Second Life for an object that never changed hands
+                        ret.Add(new LSL_Key((m_results.SecondLife && obj.ParentGroup.LastOwnerID == obj.ParentGroup.OwnerID
+                            ? UUID.Zero : obj.ParentGroup.LastOwnerID).ToString()));
                         break;
                     case ScriptBaseClass.OBJECT_CLICK_ACTION:
                         ret.Add(new LSL_Integer(obj.ClickAction));
@@ -16172,6 +16378,15 @@ public void llDetachFromAvatar()
         return ret;
     }
 
+    private bool AddCombatAndPermissionDetails(LSL_List ret, int detail, SceneObjectPart part, ScenePresence avatar)
+    {
+        if (!m_results.Corrected || ScriptResults.CombatAndPermissionDetails(detail, part, avatar) is not { } values)
+            return false;
+        foreach (object value in values)
+            ret.Add(value is int i ? new LSL_Integer(i) : (object)new LSL_Float((float)value));
+        return true;
+    }
+
     internal UUID GetScriptByName(string name)
     {
         TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name);
@@ -16194,9 +16409,10 @@ public void llDetachFromAvatar()
     }
 
     /// <summary>Error without its pause, for a call the script is expected to make again.</summary>
-    private void ReportError(string command, string message)
+    private void ReportError(string command, string message) => ReportError(command + ": " + message);
+
+    private void ReportError(string text)
     {
-        string text = command + ": " + message;
         if (text.Length > 1023)
             text = text[..1023];
 
@@ -16276,7 +16492,7 @@ public void llDetachFromAvatar()
         {
             // => complain loudly, as specified by the LSL docs
             Error("llGetNumberOfNotecardLines", "Can't find notecard '" + name + "'");
-            return ScriptBaseClass.NULL_KEY;
+            return m_results.SecondLife ? UUID.Random().ToString() : ScriptBaseClass.NULL_KEY;   // a request with no answer
         }
 
         if (NotecardCache.IsCached(assetID))
@@ -16351,7 +16567,7 @@ public void llDetachFromAvatar()
         {
             // => complain loudly, as specified by the LSL docs
             Error("llGetNotecardLine", "Can't find notecard '" + name + "'");
-            return ScriptBaseClass.NULL_KEY;
+            return m_results.SecondLife ? UUID.Random().ToString() : ScriptBaseClass.NULL_KEY;   // a request with no answer
         }
 
         if (NotecardCache.IsCached(assetID))
@@ -16520,13 +16736,17 @@ public void llDetachFromAvatar()
 
     public LSL_String llGetUsername(LSL_Key id)
     {
+        // Only an avatar has a username; the key of an object gives nothing.
+        if (m_results.Corrected && !(UUID.TryParse(id, out UUID key) && World.TryGetScenePresence(key, out ScenePresence _)))
+            return LSL_String.Empty;
         return Name2Username(llKey2Name(id));
     }
 
     public LSL_Key llRequestUsername(LSL_Key id)
     {
+        // Second Life gives a query key for any text, and no answer to it.
         if (!UUID.TryParse(id, out UUID key) || key.IsZero())
-            return string.Empty;
+            return m_results.SecondLife ? UUID.Random().ToString() : string.Empty;
 
         ScenePresence lpresence = World.GetScenePresence(key);
         if (lpresence != null)
@@ -16587,8 +16807,9 @@ public void llDetachFromAvatar()
 
     public LSL_Key llRequestDisplayName(LSL_Key id)
     {
+        // Second Life gives a query key for any text, and no answer to it.
         if (!UUID.TryParse(id, out UUID key) || key.IsZero())
-            return string.Empty;
+            return m_results.SecondLife ? UUID.Random().ToString() : string.Empty;
 
         void act(string eventID)
         {
@@ -18106,6 +18327,8 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llSetMemoryLimit(LSL_Integer limit)
     {
+        if (m_results.SecondLife)
+            return limit >= llGetUsedMemory() && limit <= 65536 ? ScriptBaseClass.TRUE : ScriptBaseClass.FALSE;
         // Treat as an LSO script
         return ScriptBaseClass.FALSE;
     }
@@ -19354,6 +19577,8 @@ public void llDetachFromAvatar()
             error_str = "not allowed to run on this land";
         else if (error == 18)
             error_str = "experience permissions request timed out";
+        else if (m_results.Corrected)
+            error_str = "unknown error id";
         return new LSL_String(error_str);
     }
 
@@ -20525,8 +20750,28 @@ public void llDetachFromAvatar()
         return 1;
     }
 
+    /// <summary>A list's items as ScriptJson takes them.</summary>
+    private static object[] PlainItems(LSL_List items) => Array.ConvertAll(items.Data, static item => item switch
+    {
+        LSL_Integer i => i.value,
+        LSL_Float f => f.value,
+        LSL_String s => (object)(s.m_string ?? string.Empty),   // keys too
+        _ => item,
+    });
+
+    private static object LslItem(object item) => item switch
+    {
+        int i => new LSL_Integer(i),
+        float f => new LSL_Float(f),
+        string s => new LSL_String(s),
+        _ => item,
+    };
+
     public LSL_List llJson2List(LSL_String json)
     {
+        if (m_results.SecondLife)
+            return new LSL_List(Array.ConvertAll(ScriptJson.ToList(json, true), LslItem));
+
 
         if (String.IsNullOrEmpty(json))
             return new LSL_List();
@@ -20635,6 +20880,9 @@ public void llDetachFromAvatar()
 
     public LSL_String llList2Json(LSL_String type, LSL_List values)
     {
+        if (m_results.SecondLife)
+            return ScriptJson.FromList(type, PlainItems(values), true, item => item.ToString());
+
         try
         {
             StringBuilder sb = new();
@@ -20808,6 +21056,9 @@ public void llDetachFromAvatar()
 
     public LSL_String llJsonSetValue(LSL_String json, LSL_List specifiers, LSL_String value)
     {
+        if (m_results.SecondLife)
+            return ScriptJson.Set(json, PlainItems(specifiers), value, true);
+
         bool noSpecifiers = specifiers.Length == 0;
         LitJson.JsonData workData;
         try
@@ -21166,6 +21417,9 @@ public void llDetachFromAvatar()
 
     public LSL_String llJsonGetValue(LSL_String json, LSL_List specifiers)
     {
+        if (m_results.SecondLife)
+            return ScriptJson.Get(json, PlainItems(specifiers), true);
+
         if(String.IsNullOrWhiteSpace(json))
             return ScriptBaseClass.JSON_INVALID;
 
@@ -21239,6 +21493,9 @@ public void llDetachFromAvatar()
 
     public LSL_String llJsonValueType(LSL_String json, LSL_List specifiers)
     {
+        if (m_results.SecondLife)
+            return ScriptJson.ValueType(json, PlainItems(specifiers), true);
+
         if(String.IsNullOrWhiteSpace(json))
             return ScriptBaseClass.JSON_INVALID;
 
@@ -21321,6 +21578,8 @@ public void llDetachFromAvatar()
 
     public LSL_Integer llOrd(LSL_String s, LSL_Integer index)
     {
+        if (m_results.SecondLife)
+            return ScriptResults.CodePoint(s.m_string ?? string.Empty, index);
         if (string.IsNullOrEmpty(s))
             return 0;
 
@@ -21522,7 +21781,7 @@ public void llDetachFromAvatar()
             rootPrim.LinksetData = new LinksetData();
         }
 
-        return new LSL_List(rootPrim.LinksetData.FindLinksetDataKeys(pattern, start, count));
+        return new LSL_List(rootPrim.LinksetData.FindLinksetDataKeys(pattern, start, count, m_results.Corrected));
     }
 
     public LSL_List llLinksetDataListKeys(LSL_Integer start, LSL_Integer count)
@@ -21534,7 +21793,7 @@ public void llDetachFromAvatar()
             rootPrim.LinksetData = new LinksetData();
         }
 
-        return new LSL_List(rootPrim.LinksetData.GetLinksetDataSubList(start, count));
+        return new LSL_List(rootPrim.LinksetData.GetLinksetDataSubList(start, count, m_results.Corrected));
     }
 
     public LSL_String llLinksetDataRead(LSL_String name)
@@ -21550,6 +21809,10 @@ public void llDetachFromAvatar()
         {
             rootPrim.LinksetData = new LinksetData();
         }
+
+        // Second Life reads a key without a password only with llLinksetDataRead.
+        if (m_results.SecondLife && !string.IsNullOrEmpty(pass) && !rootPrim.LinksetData.IsLinksetDataKeyProtected(name))
+            return new LSL_String(string.Empty);
 
         return new LSL_String(rootPrim.LinksetData.ReadLinksetData(name, pass));
     }
@@ -21577,11 +21840,13 @@ public void llDetachFromAvatar()
             rootPrim.LinksetData = new LinksetData();
         }
 
-        int ret = rootPrim.LinksetData.AddOrUpdateLinksetDataKey(name, value, pass);
+        int ret = rootPrim.LinksetData.AddOrUpdateLinksetDataKey(name, value, pass, m_results.SecondLife);
 
+        // The event does not give a protected value away to the other scripts of the object.
+        LSL_String told = m_results.Corrected && !string.IsNullOrEmpty(pass) ? new LSL_String(string.Empty) : value;
         object[] parameters = new object[]
         {
-            new LSL_Integer(ScriptBaseClass.LINKSETDATA_UPDATE), name, value
+            new LSL_Integer(ScriptBaseClass.LINKSETDATA_UPDATE), name, told
         };
 
         if (ret == 0)
@@ -21590,7 +21855,7 @@ public void llDetachFromAvatar()
                 rootPrim.LocalId,
                 new EventParams("linkset_data", parameters, Array.Empty<DetectParams>()));
             PostToOtherScriptEngines("linkset_data", rootPrim.ParentGroup.Parts,
-                () => new object[] { ScriptBaseClass.LINKSETDATA_UPDATE, name.m_string, value.m_string });
+                () => new object[] { ScriptBaseClass.LINKSETDATA_UPDATE, name.m_string, told.m_string });
 
             rootPrim.ParentGroup.HasGroupChanged = true;
 
@@ -21766,9 +22031,12 @@ public void llDetachFromAvatar()
     /// PRIM_SCRIPTED_SIT_ONLY set and the region's sit path checks); NO_COLLIDE and NO_DAMAGE are always set, as a
     /// seated avatar here neither collides nor takes damage.
     /// </summary>
-    private static int PartSitFlags(SceneObjectPart part)
+    private int PartSitFlags(SceneObjectPart part)
     {
+        // Seated avatars never collide nor take damage here, whatever the script set. Second Life gives back what was set.
         int flags = ScriptBaseClass.SIT_FLAG_NO_COLLIDE | ScriptBaseClass.SIT_FLAG_NO_DAMAGE;
+        if (m_results.SecondLife)
+            flags &= part.SitFlagsStored;
         if (part.IsSitTargetSet)
             flags |= ScriptBaseClass.SIT_FLAG_SIT_TARGET;
         if (part.AllowUnsit)
@@ -22165,7 +22433,7 @@ public void llDetachFromAvatar()
     /// The PRIM_RENDER_MATERIAL and PRIM_GLTF_* reads of one face, or of every face for ALL_SIDES; nothing for a
     /// face that does not exist. A value that is not overridden reads as "", as SL documents.
     /// </summary>
-    private static void GetPrimGltf(SceneObjectPart part, int code, int face, ref LSL_List res)
+    private void GetPrimGltf(SceneObjectPart part, int code, int face, ref LSL_List res)
     {
         int nsides = GetNumberOfSides(part);
         if (face == ScriptBaseClass.ALL_SIDES)
@@ -22177,7 +22445,7 @@ public void llDetachFromAvatar()
             GetPrimGltfFace(part, code, face, ref res);
     }
 
-    private static void GetPrimGltfFace(SceneObjectPart part, int code, int face, ref LSL_List res)
+    private void GetPrimGltfFace(SceneObjectPart part, int code, int face, ref LSL_List res)
     {
         if (code == ScriptBaseClass.PRIM_RENDER_MATERIAL)
         {
@@ -22198,10 +22466,13 @@ public void llDetachFromAvatar()
             res.Add(GltfAssetAsSeen(part, texture.Value, AssetType.Texture));
 
         Vector2? scale = o.GetScale(slot);
-        res.Add(scale.HasValue ? (object)new LSL_Vector(scale.Value.X, scale.Value.Y, 0) : empty);
+        // Second Life gives an unset transform as its default, and the other unset values as "".
+        res.Add(scale.HasValue ? (object)new LSL_Vector(scale.Value.X, scale.Value.Y, 0)
+            : m_results.SecondLife ? new LSL_Vector(1, 1, 0) : (object)empty);
         Vector2? offset = o.GetOffset(slot);
-        res.Add(offset.HasValue ? (object)new LSL_Vector(offset.Value.X, offset.Value.Y, 0) : empty);
-        res.Add(GltfOut(o.GetRotation(slot)));
+        res.Add(offset.HasValue ? (object)new LSL_Vector(offset.Value.X, offset.Value.Y, 0)
+            : m_results.SecondLife ? new LSL_Vector(0, 0, 0) : (object)empty);
+        res.Add(GltfOut(o.GetRotation(slot) ?? (m_results.SecondLife ? 0f : null)));
 
         switch (code)
         {

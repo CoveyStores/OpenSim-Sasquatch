@@ -124,12 +124,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
         }
 
         [Fact]
-        public void HealthIsAcceptedAndReadsZero()
+        public void HealthIsZeroUntilSet()
         {
+            Assert.Equal(0.0, Get(ScriptBaseClass.PRIM_HEALTH).GetStrictFloatItem(0));
+
             m_api.llSetPrimitiveParams(new LSL_List(I(ScriptBaseClass.PRIM_HEALTH), F(50.0), I(ScriptBaseClass.PRIM_NAME), S("after")));
 
             Assert.Equal("after", m_part.Name);
-            Assert.Equal(0.0, Get(ScriptBaseClass.PRIM_HEALTH).GetStrictFloatItem(0));
+            Assert.Equal(50.0, Get(ScriptBaseClass.PRIM_HEALTH).GetStrictFloatItem(0));
         }
 
         [Fact]

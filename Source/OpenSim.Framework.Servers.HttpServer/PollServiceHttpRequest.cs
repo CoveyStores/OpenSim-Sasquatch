@@ -113,7 +113,8 @@ public class PollServiceHttpRequest
             return;
         }
 
-        if (responsecode == (int)HttpStatusCode.Moved)
+        // A script can answer 301 with a body and has no way to give a location: that goes out as any other answer.
+        if (responsecode == (int)HttpStatusCode.Moved && responsedata["str_redirect_location"] is string { Length: > 0 })
         {
             response.Redirect((string)responsedata["str_redirect_location"], HttpStatusCode.Moved);
             response.KeepAlive = false;

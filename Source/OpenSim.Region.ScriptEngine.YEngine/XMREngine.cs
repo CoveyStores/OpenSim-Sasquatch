@@ -204,6 +204,8 @@ public partial class Yengine: INonSharedRegionModule, IScriptEngine, IScriptModu
         if(!m_Enabled)
             return;
 
+        TypeCast.Results = ScriptResultSettings.FromConfig(config);
+
         numThreadScriptWorkers = m_Config.GetInt("NumThreadScriptWorkers", 2);
         string priority = m_Config.GetString("Priority", "Normal");
         m_TraceCalls = m_Config.GetBoolean("TraceCalls", false);

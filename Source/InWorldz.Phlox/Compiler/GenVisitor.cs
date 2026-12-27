@@ -319,33 +319,37 @@ namespace InWorldz.Phlox.Compiler
 
         // ── If / while / for / do-while ───────────────────────────────────────
 
+        /// <summary>What turns a condition of this type into 1 or 0; nothing for an integer.</summary>
+        private static string ConditionOp(ISymbolType type) =>
+            type == SymbolTable.INT ? null : type == SymbolTable.KEY ? "keyeval" : "booleval";
+
         public override string VisitIfStmt([NotNull] LSLParser.IfStmtContext context)
         {
             string evalExpr = GenExpression(context.expression());
-            bool needsBoolEval = EvalType(context.expression()) != SymbolTable.INT;
+            string condOp = ConditionOp(EvalType(context.expression()));
             var stmts = context.statement();
             string ifBody   = stmts.Length > 0 ? Visit(stmts[0]) : string.Empty;
             string elseBody = stmts.Length > 1 ? Visit(stmts[1]) : null;
             return ByteCodeEmitter.IfElse(evalExpr, ifBody, elseBody,
-                NextLabel("if_end_"), NextLabel("if_else_"), needsBoolEval);
+                NextLabel("if_end_"), NextLabel("if_else_"), condOp);
         }
 
         public override string VisitWhileStmt([NotNull] LSLParser.WhileStmtContext context)
         {
             string evalExpr = GenExpression(context.expression());
-            bool needsBoolEval = EvalType(context.expression()) != SymbolTable.INT;
+            string condOp = ConditionOp(EvalType(context.expression()));
             string stmt = Visit(context.statement());
             return ByteCodeEmitter.While(evalExpr, stmt,
-                NextLabel("while_start_"), NextLabel("while_out_"), needsBoolEval);
+                NextLabel("while_start_"), NextLabel("while_out_"), condOp);
         }
 
         public override string VisitDoWhileStmt([NotNull] LSLParser.DoWhileStmtContext context)
         {
             string stmt = Visit(context.statement());
             string evalExpr = GenExpression(context.expression());
-            bool needsBoolEval = EvalType(context.expression()) != SymbolTable.INT;
+            string condOp = ConditionOp(EvalType(context.expression()));
             return ByteCodeEmitter.DoWhile(evalExpr, stmt,
-                NextLabel("do_while_start_"), NextLabel("do_while_out_"), needsBoolEval);
+                NextLabel("do_while_start_"), NextLabel("do_while_out_"), condOp);
         }
 
 		public override string VisitForStmt([NotNull] LSLParser.ForStmtContext context)
@@ -357,9 +361,9 @@ namespace InWorldz.Phlox.Compiler
 			// The condition's type is on its expression; the exprStatement around it (which may be
 			// just ';') is never annotated, which left a float/string/key condition without booleval.
 			ISymbolType condType = context.cond?.expression() != null ? EvalType(context.cond.expression()) : null;
-			bool needsBoolEval = condType != null && condType != SymbolTable.INT;
+			string condOp = condType != null ? ConditionOp(condType) : null;
 			return ByteCodeEmitter.ForLoop(initExpr, condExpr, loopExpr, body,
-				NextLabel("forloop_start_"), NextLabel("forloop_out_"), needsBoolEval);
+				NextLabel("forloop_start_"), NextLabel("forloop_out_"), condOp);
 		}
 
         // ── Blocks ────────────────────────────────────────────────────────────

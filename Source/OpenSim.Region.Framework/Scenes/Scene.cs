@@ -268,6 +268,12 @@ public partial class Scene : SceneBase
     /// </summary>
     public bool ScriptRezzedObjectsDieAtEdge { get; set; }
 
+    /// <summary>
+    /// Does a texture that a script changes raise CHANGED_TEXTURE, as a viewer's change does? In Second Life it does not: a
+    /// script engine clears this for [LL-Functions] SecondLifeResults.
+    /// </summary>
+    public bool ScriptTextureChangesAreTold { get; set; } = true;
+
     public bool m_useFlySlow;
     public bool m_useTrashOnDelete = true;
 

@@ -855,6 +855,11 @@ public class SceneObjectPart : EntityBase, IDisposable
     }
 
 
+    /// <summary>
+    /// llSetPrimitiveParams' PRIM_HEALTH. Only scripts use it, and only until the region restarts: it is not saved.
+    /// </summary>
+    public float Health { get; set; }
+
     public float Damage
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -5422,7 +5427,7 @@ public class SceneObjectPart : EntityBase, IDisposable
     }
 
     /// <summary>
-    /// Update the texture entry for this part.
+    /// Update the texture entry for this part, as a script does.
     /// </summary>
     /// <param name="newTex"></param>
     public void UpdateTextureEntry(Primitive.TextureEntry newTex)
@@ -5445,7 +5450,10 @@ public class SceneObjectPart : EntityBase, IDisposable
             return;
 
         m_shape.TextureEntry = newTex.GetBytes(9);
-        TriggerScriptChangedEvent(changeFlags);
+        if (ParentGroup.Scene is { ScriptTextureChangesAreTold: false })
+            changeFlags &= ~Changed.TEXTURE;
+        if (changeFlags != 0)
+            TriggerScriptChangedEvent(changeFlags);
         ParentGroup.HasGroupChanged = true;
         ScheduleUpdate(PrimUpdateFlags.Textures);
     }

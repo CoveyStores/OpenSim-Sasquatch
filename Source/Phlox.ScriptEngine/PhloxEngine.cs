@@ -47,6 +47,7 @@ using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Interfaces;
 using OpenSim.Region.ScriptEngine.Shared;
+using ScriptResultSettings = OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings;
 using Phlox.ScriptEngine.AsyncCommand;
 using OpenSim.Services.Interfaces;
 
@@ -188,6 +189,9 @@ namespace Phlox.ScriptEngine
         /// default; off, they give OBJECT_UNKNOWN_DETAIL (-1), as before, for content that tests for that.</summary>
         public bool LaterObjectDetails { get; private set; } = true;
 
+        /// <summary>[LL-Functions] CorrectedResults (on by default) and SecondLifeResults (off by default).</summary>
+        public ScriptResultSettings Results { get; private set; } = ScriptResultSettings.Default;
+
         /// <summary>
         /// Halcyon's reset throttle (LSLSystemAPI.ThrottleScriptResets): more than 5 resets of one script in one
         /// second puts it to sleep for 5 s, with a warning once an hour. [InWorldz.Phlox] ResetThrottle, default true: one of
@@ -318,6 +322,7 @@ namespace Phlox.ScriptEngine
             SecondLifeUsernames = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeUsernames", false) ?? false;
             SecondLifeOnlineStatus = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeOnlineStatus", false) ?? false;
             LaterObjectDetails = config.Configs["LL-Functions"]?.GetBoolean("LaterObjectDetails", true) ?? true;
+            Results = ScriptResultSettings.FromConfig(config);
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);
@@ -429,6 +434,7 @@ namespace Phlox.ScriptEngine
         {
             if (!m_Enabled) return;
             m_Scene = scene;
+            if (Results.SecondLife) scene.ScriptTextureChangesAreTold = false;
             m_Scene.RegisterModuleInterface<IScriptModule>(this);
             m_Scene.StackModuleInterface<IScriptModule>(this);
             m_Scene.StackModuleInterface<IScriptSuspension>(new SuspensionQuery(this));
@@ -453,7 +459,10 @@ namespace Phlox.ScriptEngine
             m_ScriptLoader = new PhloxScriptLoader(scene.AssetService, m_ExeScheduler, WorkArrived, this);
             m_MasterScheduler = new PhloxMasterScheduler(m_ExeScheduler, m_ScriptLoader, SchedulerThreadPriority);
             ListenManager = new PhloxListenManager(m_ExeScheduler, scene,
-                m_WhisperDistance, m_SayDistance, m_ShoutDistance, m_MaxListensPerScript, m_MaxListensPerRegion);
+                m_WhisperDistance, m_SayDistance, m_ShoutDistance, m_MaxListensPerScript, m_MaxListensPerRegion)
+            {
+                NewHandles = Results.SecondLife
+            };
             AsyncCommands = new AsyncCommandManager(this);
             StateManager = new StateManager(this);
             StateManager.Start();
@@ -1239,6 +1248,8 @@ namespace Phlox.ScriptEngine
             // Delivers changed() events fired by OpenSim's own infrastructure:
             // CHANGED_LINK (sit/stand/link/unlink), CHANGED_SCALE, CHANGED_SHAPE, etc.
             // The localID is the specific part that changed — post only to that part's scripts.
+            if (Results.SecondLife && (change = OpenSim.Region.ScriptEngine.Shared.Api.ScriptResults.SecondLifeChanges(change)) == 0)
+                return;
             var parms = new EventParams("changed",
                 new object[] { (int)change },
                 s_emptyDetectParams);
@@ -1795,7 +1806,7 @@ namespace Phlox.ScriptEngine
             => PostScriptEvent(itemID, parms, completed, answersOtherScript: false);
 
         /// <param name="answersOtherScript">A dataserver answer to a request another script of the prim made (see PostedEvent).</param>
-        internal bool PostScriptEvent(UUID itemID, EventParams parms, Action completed, bool answersOtherScript)
+        internal bool PostScriptEvent(UUID itemID, EventParams parms, Action completed, bool answersOtherScript, long postedAt = 0)
         {
             if (m_ExeScheduler == null) return false;
 
@@ -1810,7 +1821,8 @@ namespace Phlox.ScriptEngine
                 Args = ToPhloxArgs(parms.Params),
                 DetectVars = detectVars,
                 Completed = completed,
-                AnswersOtherScript = answersOtherScript
+                AnswersOtherScript = answersOtherScript,
+                PostedAt = postedAt
             };
             evt.Normalize();
             if (parms is GrabUpdateParams) m_ExeScheduler.PostGrabUpdate(itemID, evt);
@@ -2021,15 +2033,16 @@ namespace Phlox.ScriptEngine
             // link_message or changed events arrived shuffled). Each prim has one lane instead: its events wait in
             // order and a single work item delivers them one after another, as Halcyon's synchronous posting did.
             Interlocked.Increment(ref m_ObjectPostsInFlight);   // Counted only, see ObjectPostsInFlight
+            long postedAt = m_ExeScheduler?.NextPostCount() ?? 0;
             lock (m_PrimLanes)
             {
                 if (m_PrimLanes.TryGetValue(localID, out var lane))
                 {
-                    lane.Enqueue((part, parms));   // the lane's work item is already running and will take it
+                    lane.Enqueue((part, parms, postedAt));   // the lane's work item is already running and will take it
                     return true;
                 }
-                lane = new Queue<(SceneObjectPart, EventParams)>();
-                lane.Enqueue((part, parms));
+                lane = new Queue<(SceneObjectPart, EventParams, long)>();
+                lane.Enqueue((part, parms, postedAt));
                 m_PrimLanes[localID] = lane;
             }
             ThreadPool.UnsafeQueueUserWorkItem(DrainPrimLane, localID, false);
@@ -2038,7 +2051,7 @@ namespace Phlox.ScriptEngine
         }
 
         /// <summary>Object events waiting for delivery, one queue per prim local id, present while its work item runs.</summary>
-        private readonly Dictionary<uint, Queue<(SceneObjectPart Part, EventParams Parms)>> m_PrimLanes = new();
+        private readonly Dictionary<uint, Queue<(SceneObjectPart Part, EventParams Parms, long PostedAt)>> m_PrimLanes = new();
 
         private void DrainPrimLane(uint localID)
         {
@@ -2046,11 +2059,12 @@ namespace Phlox.ScriptEngine
             {
                 SceneObjectPart part;
                 EventParams parms;
+                long postedAt;
                 lock (m_PrimLanes)
                 {
                     var lane = m_PrimLanes[localID];
                     if (lane.Count == 0) { m_PrimLanes.Remove(localID); return; }
-                    (part, parms) = lane.Dequeue();
+                    (part, parms, postedAt) = lane.Dequeue();
                 }
                 try
                 {
@@ -2061,7 +2075,7 @@ namespace Phlox.ScriptEngine
                     foreach (var kvp in scripts)
                     {
                         if (kvp.Value.Type == (int)AssetType.LSLText || kvp.Value.Type == 10)
-                            PostScriptEvent(kvp.Value.ItemID, parms);
+                            PostScriptEvent(kvp.Value.ItemID, parms, null, false, postedAt);
                     }
                 }
                 catch (Exception e)

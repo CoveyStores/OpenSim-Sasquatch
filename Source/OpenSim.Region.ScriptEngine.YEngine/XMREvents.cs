@@ -29,6 +29,7 @@ using OpenMetaverse;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Shared;
+using OpenSim.Region.ScriptEngine.Shared.Api;
 using Microsoft.Extensions.Logging;
 
 using LSL_Integer = OpenSim.Region.ScriptEngine.Shared.LSL_Types.LSLInteger;
@@ -54,6 +55,8 @@ public partial class Yengine
         eManager.OnObjectGrabbing += touch;
         eManager.OnObjectDeGrab += touch_end;
         eManager.OnScriptChangedEvent += changed;
+        if (TypeCast.Results.SecondLife)
+            World.ScriptTextureChangesAreTold = false;
         eManager.OnScriptAtTargetEvent += at_target;
         eManager.OnScriptNotAtTargetEvent += not_at_target;
         eManager.OnScriptAtRotTargetEvent += at_rot_target;
@@ -182,6 +185,8 @@ public partial class Yengine
 
     public void changed(uint localID, uint change, object parameter)
     {
+        if (TypeCast.Results.SecondLife && (change = ScriptResults.SecondLifeChanges(change)) == 0)
+            return;
         int ch = (int)change;
         // Add to queue for all scripts in localID, Object pass change.
         if(parameter == null)
