@@ -7048,6 +7048,13 @@ namespace InWorldz.Phlox.Types
                 ParamNames = new string[] { "experienceid" },
                 TableIndex = 991
             }},
+            {"llSetGroundTexture__1", new FunctionSig {
+                FunctionName = "llSetGroundTexture",
+                ReturnType = VarType.Integer,
+                ParamTypes = new VarType[] { VarType.List },
+                ParamNames = new string[] { "changes" },
+                TableIndex = 992
+            }},
          };
 
         /// <summary>

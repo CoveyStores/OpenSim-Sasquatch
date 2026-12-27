@@ -3170,6 +3170,12 @@ public partial class ScriptBaseClass
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LSL_Integer llSetGroundTexture(LSL_List changes)
+    {
+        return m_LSL_Functions.llSetGroundTexture(changes);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
     {
         return m_LSL_Functions.llSetAgentEnvironment(agent_id, transition, param_list);

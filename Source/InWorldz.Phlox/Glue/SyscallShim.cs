@@ -1082,6 +1082,7 @@ private static string ConvToString(object o)
 								Shim_llClearExperiencePermissions,     //989
 								Shim_llGetExperienceList,              //990
 								Shim_llSetExperienceKey,               //991
+								Shim_llSetGroundTextureChanges,        //992
         };
 
         /// <summary>
@@ -7573,6 +7574,11 @@ private static string ConvToString(object o)
             string p1 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             string p0 = ConvToString(self._interpreter.ScriptState.Operands.Pop());
             Defer(self, "osSetScriptEngine", new object[] { p0, p1 }, () => ConvToLSLType(self._systemAPI.osSetScriptEngine(p0, p1)), 0, false);
+        }
+        static private void Shim_llSetGroundTextureChanges(SyscallShim self)
+        {
+            LSLList p0 = ConvToLSLList(self._interpreter.ScriptState.Operands.Pop());
+            Defer(self, "llSetGroundTexture", new object[] { p0 }, () => ConvToLSLType(self._systemAPI.llSetGroundTexture(p0)), 0, false);
         }
         static private void Shim_llTransferOwnershipFlags(SyscallShim self)
         {

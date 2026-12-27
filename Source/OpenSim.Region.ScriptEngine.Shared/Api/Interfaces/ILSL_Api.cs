@@ -591,6 +591,7 @@ public interface ILSL_Api
   LSL_Integer llSetEnvironment(LSL_Vector pos, LSL_List paramList);
   LSL_Integer llReplaceEnvironment(LSL_Vector pos, LSL_String environment, LSL_Integer track, LSL_Integer dayLength, LSL_Integer dayOffset);
   void llSetGroundTexture(LSL_String texture, LSL_Integer corner);
+  LSL_Integer llSetGroundTexture(LSL_List changes);
 
   LSL_Integer llDerezObject(LSL_Key objectUUID, LSL_Integer flag);
       LSL_Key llRezObjectWithParams(string inventory, LSL_List lparam);

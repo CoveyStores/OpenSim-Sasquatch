@@ -21387,36 +21387,15 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         // ── 652: llSetGroundTexture ──
         public void llSetGroundTexture(string texture, int corner)
         {
-            // Set terrain texture for one of the 4 corners (0=SW, 1=NW, 2=SE, 3=NE)
             if (World == null || m_host == null) return;
+            ScriptedGroundTexture.SetLayer(World, m_host, texture, corner, message => ShoutError("llSetGroundTexture: " + message));
+        }
 
-            // Must be estate manager or owner
-            if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID))
-            {
-                ShoutError("llSetGroundTexture: requires estate manager permissions");
-                return;
-            }
-
-            UUID textureId;
-            if (!UUID.TryParse(texture, out textureId))
-            {
-                TaskInventoryItem item = FindInventoryItem(texture, (int)AssetType.Texture);
-                textureId = item?.AssetID ?? UUID.Zero;
-                if (textureId == UUID.Zero) return;
-            }
-
-            corner = Math.Clamp(corner, 0, 3);
-            var ri = World.RegionInfo;
-            switch (corner)
-            {
-                case 0: ri.RegionSettings.TerrainTexture1 = textureId; break;
-                case 1: ri.RegionSettings.TerrainTexture2 = textureId; break;
-                case 2: ri.RegionSettings.TerrainTexture3 = textureId; break;
-                case 3: ri.RegionSettings.TerrainTexture4 = textureId; break;
-            }
-            ri.RegionSettings.Save();
-            // Force terrain update to all viewers
-            World.EventManager.TriggerEstateToolsSunUpdate(World.RegionInfo.RegionHandle);
+        /// <summary>Second Life's form: a list of TERRAIN_* settings and their values.</summary>
+        public int llSetGroundTexture(LSLList changes)
+        {
+            if (World == null || m_host == null) return 0;
+            return ScriptedGroundTexture.Apply(World, m_host, changes.Data, message => ShoutError("llSetGroundTexture: " + message));
         }
 
         // ── 653: llTargetedEmail ──

@@ -21907,31 +21907,12 @@ public void llDetachFromAvatar()
 
     public void llSetGroundTexture(LSL_String texture, LSL_Integer corner)
     {
-        if (!World.RegionInfo.EstateSettings.IsEstateManagerOrOwner(m_host.OwnerID)
-            && !World.Permissions.IsGod(m_host.OwnerID))
-        {
-            Error("llSetGroundTexture", "requires estate manager permissions");
-            return;
-        }
+        ScriptedGroundTexture.SetLayer(World, m_host, texture, corner, message => Error("llSetGroundTexture", message));
+    }
 
-        UUID textureId;
-        if (!UUID.TryParse(texture, out textureId))
-        {
-            textureId = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, texture, AssetType.Texture);
-            if (textureId.IsZero())
-                return;
-        }
-
-        OpenSim.Framework.RegionSettings settings = World.RegionInfo.RegionSettings;
-        switch (Math.Clamp(corner, 0, 3))
-        {
-            case 0: settings.TerrainTexture1 = textureId; break;
-            case 1: settings.TerrainTexture2 = textureId; break;
-            case 2: settings.TerrainTexture3 = textureId; break;
-            case 3: settings.TerrainTexture4 = textureId; break;
-        }
-        settings.Save();
-        World.EventManager.TriggerEstateToolsSunUpdate(World.RegionInfo.RegionHandle);
+    public LSL_Integer llSetGroundTexture(LSL_List changes)
+    {
+        return ScriptedGroundTexture.Apply(World, m_host, changes.Data, message => Error("llSetGroundTexture", message));
     }
 
     public LSL_Integer llSetAgentEnvironment(LSL_Key agent_id, LSL_Float transition, LSL_List param_list)
