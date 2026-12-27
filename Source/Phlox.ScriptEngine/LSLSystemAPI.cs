@@ -282,9 +282,13 @@ namespace Phlox.ScriptEngine
 
         private void NoNotecard(string name)
         {
-            Refuse("Notecard '" + name + "' could not be found.", SecondLifeErrors.NoNotecard(name));
+            ShoutNoNotecard(name);
             ChatSleep();
         }
+
+        /// <summary>The error alone, for a thread that is not the script's (AnswerNotecardRead).</summary>
+        private void ShoutNoNotecard(string name) =>
+            Refuse("Notecard '" + name + "' could not be found.", SecondLifeErrors.NoNotecard(name));
 
         // Halcyon's three wrappers of ScriptShoutError, with their texts (LSLSystemAPI.cs:14497-14513).
         // Used where Halcyon raised them and Phlox was silent.
@@ -437,7 +441,7 @@ namespace Phlox.ScriptEngine
                             asset == null ? "the asset service returned no asset"
                             : asset.Data == null ? "the asset has no data"
                             : "the asset is of type " + asset.Type + ", not a notecard");
-                        NoNotecard(cardName);
+                        ShoutNoNotecard(cardName);
                         return;
                     }
                     var card = new PhloxNotecardCache.Card(HasEmbeddedItems(asset.Data) ? string.Empty : StripNotecardHeader(asset.Data));
@@ -448,7 +452,7 @@ namespace Phlox.ScriptEngine
                 {
                     if (logAs != null) m_log.LogError("[PhloxAPI]: {0} ex: {1}", logAs, ex.Message);
                     LogNotecardFetchFailed(cardName, assetId, ex.Message);
-                    NoNotecard(cardName);
+                    ShoutNoNotecard(cardName);
                 }
             });
             cache?.CacheCheck();
