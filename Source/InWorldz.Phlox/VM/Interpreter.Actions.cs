@@ -171,6 +171,14 @@ namespace InWorldz.Phlox.VM
             }
         }
 
+        private void Op_Swap()
+        {
+            object top = _state.Operands.Pop();
+            object under = _state.Operands.Pop();
+            _state.Operands.Push(top);
+            _state.Operands.Push(under);
+        }
+
         private void Op_Load()
         {
             this._Load(_state.TopFrame.Locals);

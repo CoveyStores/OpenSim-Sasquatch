@@ -51,6 +51,33 @@ namespace InWorldz.Phlox.Compiler
             return result;
         }
 
+        /// <summary>
+        /// Second Life runs the right side of an operator before its left (measured in world 27 Dec 2026), so
+        /// x + (x = 5) is 10. Off, the left side runs first, as Phlox always did. The parts of a list, a vector or a
+        /// rotation and the arguments of a call run left to right either way, as they do in Second Life.
+        /// </summary>
+        public bool RightOperandFirst { get; set; }
+
+        /// <summary>
+        /// The operator before operand <paramref name="i"/> of a left-associative chain; everything before that operand
+        /// is its left side. The order changes only where the script can tell, so other code compiles as before.
+        /// </summary>
+        private string Binary(string subtemplate, string left, string right, Antlr4.Runtime.ParserRuleContext chain, int i)
+        {
+            if (!RightOperandFirst) return ByteCodeEmitter.BinaryOp(subtemplate, left, right);
+            var operands = new List<IParseTree>();
+            foreach (IParseTree child in chain.children)
+                if (child is Antlr4.Runtime.ParserRuleContext) operands.Add(child);
+            return ByteCodeEmitter.BinaryOp(subtemplate, left, right,
+                _order.Of(operands, 0, i).OrderShows(_order.Of(operands[i])));
+        }
+
+        /// <summary>x += e: Second Life works out e before it reads x.</summary>
+        private bool ValueFirst(IParseTree value)
+            => RightOperandFirst && _order.Of(value).Acts;
+
+        private readonly EvaluationOrder _order = new EvaluationOrder();
+
         private readonly SymbolTable _symtab;
         private readonly LSLNodeAnnotations _annotations;
 
@@ -407,7 +434,7 @@ namespace InWorldz.Phlox.Compiler
                 string subtemplate = GetCompoundAssignTemplate(op, varSym.Type,
                     EvalType(context.expression()), subIdx);
                 return ByteCodeEmitter.CompoundAssignOp(subtemplate, varSym.IsGlobal,
-                    varSym.ScopeIndex, subIdx, rhsCode, false);
+                    varSym.ScopeIndex, subIdx, rhsCode, false, ValueFirst(context.expression()));
             }
         }
 
@@ -483,7 +510,7 @@ namespace InWorldz.Phlox.Compiler
             {
                 string subtemplate = GetCompoundAssignTemplate(op, varSym.Type, rhsType, subIdx);
                 return ByteCodeEmitter.CompoundAssignOp(subtemplate, varSym.IsGlobal,
-                    varSym.ScopeIndex, subIdx, rhsCode, pushFinal);
+                    varSym.ScopeIndex, subIdx, rhsCode, pushFinal, ValueFirst(valueCtx));
             }
         }
 
@@ -503,8 +530,8 @@ namespace InWorldz.Phlox.Compiler
             for (int i = 1; i < children.Length; i++)
             {
                 string op = GetBinaryOpTextAt(context, i);
-                result = ByteCodeEmitter.BinaryOp(op == "&&" ? "booland" : "boolor",
-                    result, Visit(children[i]));
+                result = Binary(op == "&&" ? "booland" : "boolor",
+                    result, Visit(children[i]), context, i);
             }
             return DoPromotion(context, result);
         }
@@ -516,7 +543,7 @@ namespace InWorldz.Phlox.Compiler
             if (children.Length == 1) return DoPromotion(context, Visit(children[0]));
             // The grammar parses | & ^ as one flat chain; LSL gives & higher precedence than ^,
             // and ^ higher than |, each left-associative. Re-associate the chain by precedence
-            // climbing. Operands are still emitted in source order.
+            // climbing. The operands' own order is the one of every operator (RightOperandFirst).
             int next = 0;
             return DoPromotion(context, GenBitwiseChain(context, children, 1, ref next));
         }
@@ -530,6 +557,7 @@ namespace InWorldz.Phlox.Compiler
         private string GenBitwiseChain(LSLParser.BitwiseExpressionContext context,
             LSLParser.EqualityExpressionContext[] children, int minPrec, ref int next)
         {
+            int first = next;
             string result = Visit(children[next]);
             while (next + 1 < children.Length)
             {
@@ -537,9 +565,11 @@ namespace InWorldz.Phlox.Compiler
                 int prec = BitwisePrecedence(op);
                 if (prec < minPrec) break;
                 next++;
+                int right = next;
                 string rhs = GenBitwiseChain(context, children, prec + 1, ref next);
                 string tname = op == "|" ? "bitor" : op == "&" ? "bitand" : "bitxor";
-                result = ByteCodeEmitter.BinaryOp(tname, result, rhs);
+                result = ByteCodeEmitter.BinaryOp(tname, result, rhs, RightOperandFirst
+                    && _order.Of(children, first, right).OrderShows(_order.Of(children, right, next + 1)));
             }
             return result;
         }
@@ -559,7 +589,7 @@ namespace InWorldz.Phlox.Compiler
                 string subtemplate = op == "=="
                     ? TemplateMapping.Equality[Idx(lType), Idx(rType)]
                     : TemplateMapping.Inequality[Idx(lType), Idx(rType)];
-                result = ByteCodeEmitter.BinaryOp(subtemplate, result, Visit(children[i]));
+                result = Binary(subtemplate, result, Visit(children[i]), context, i);
                 lType = SymbolTable.INT; // == and != always produce integer
             }
             return DoPromotion(context, result);
@@ -586,7 +616,7 @@ namespace InWorldz.Phlox.Compiler
                     case ">=": subtemplate = TemplateMapping.GTECompare[Idx(lType), Idx(rType)]; break;
                     default:   Error($"Unknown relational op '{op}'"); return string.Empty;
                 }
-                result = ByteCodeEmitter.BinaryOp(subtemplate, result, Visit(children[i]));
+                result = Binary(subtemplate, result, Visit(children[i]), context, i);
                 lType = SymbolTable.INT; // comparisons always produce integer
             }
             return DoPromotion(context, result);
@@ -602,8 +632,8 @@ namespace InWorldz.Phlox.Compiler
             for (int i = 1; i < children.Length; i++)
             {
                 string op = GetBinaryOpTextAt(context, i);
-                result = ByteCodeEmitter.BinaryOp(op == "<<" ? "lshift" : "rshift",
-                    result, Visit(children[i]));
+                result = Binary(op == "<<" ? "lshift" : "rshift",
+                    result, Visit(children[i]), context, i);
             }
             return DoPromotion(context, result);
         }
@@ -627,7 +657,7 @@ namespace InWorldz.Phlox.Compiler
                 string subtemplate = isMinus
                     ? TemplateMapping.Subtraction[Idx(lType), Idx(rType)]
                     : TemplateMapping.Addition[Idx(lType), Idx(rType)];
-                result = ByteCodeEmitter.BinaryOp(subtemplate, result, Visit(children[i]));
+                result = Binary(subtemplate, result, Visit(children[i]), context, i);
                 // The next pair's left operand is this pair's result, not the whole chain's.
                 lType = (isMinus ? SymbolTable.subtractionResultType : SymbolTable.additionResultType)
                     [Idx(lType), Idx(rType)];
@@ -651,7 +681,7 @@ namespace InWorldz.Phlox.Compiler
                 string subtemplate = op == "%" ? TemplateMapping.Mod[Idx(lType), Idx(rType)]
                     : op == "/" ? TemplateMapping.Division[Idx(lType), Idx(rType)]
                     : TemplateMapping.Multiplication[Idx(lType), Idx(rType)];
-                result = ByteCodeEmitter.BinaryOp(subtemplate, result, Visit(children[i]));
+                result = Binary(subtemplate, result, Visit(children[i]), context, i);
                 lType = (op == "%" ? SymbolTable.modResultType
                     : op == "/" ? SymbolTable.divisionResultType
                     : SymbolTable.multiplicationResultType)[Idx(lType), Idx(rType)];

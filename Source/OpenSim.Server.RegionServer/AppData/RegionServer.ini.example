@@ -857,7 +857,7 @@
     ; SecondLifeHttpOut = false
 
     ;# {SecondLifeResults} {} {Give Second Life's results and limits from many smaller script functions?} {true false} false
-    ;; Casts, sorting, changed events, vector and rotation text, permission masks, missing items, memory limit, name lengths, link numbers and more.
+    ;; Casts, sorting, changed events, vector and rotation text, permission masks, missing items, memory limit, name lengths, link numbers, pauses, script errors, the order an expression runs in and more.
     ; SecondLifeResults = false
 
     ;# {CorrectedResults} {} {Put right script functions whose result contradicted their own description?} {true false} true

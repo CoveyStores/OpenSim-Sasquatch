@@ -4883,7 +4883,8 @@ public class ScriptCodeGen: IScriptCodeGen
     private CompValu GenerateFromRValList(TokenRValList rValList)
     {
          // Compute all element values and remember where we put them.
-         // Do it right-to-left as customary for LSL scripts.
+         // Do it right-to-left as customary for LSL scripts, but left-to-right with SecondLifeResults:
+         // Second Life fills a list from its first element on (measured in world 27 Dec 2026).
         int i = 0;
         TokenRVal lastRVal = null;
         for(TokenRVal val = rValList.rVal; val != null; val = (TokenRVal)val.nextToken)
@@ -4893,9 +4894,35 @@ public class ScriptCodeGen: IScriptCodeGen
             lastRVal = val;
         }
         CompValu[] vals = new CompValu[i];
-        for(TokenRVal val = lastRVal; val != null; val = (TokenRVal)val.prevToken)
+        if(TypeCast.Results.SecondLife)
         {
-            vals[--i] = GenerateFromRVal(val);
+             // The last element that may do something, rather than just be a value.
+            int lastActing = -1;
+            i = 0;
+            for(TokenRVal val = rValList.rVal; val != null; val = (TokenRVal)val.nextToken, i++)
+                if(val is not (TokenLVal or TokenRValConst))
+                    lastActing = i;
+
+            i = 0;
+            for(TokenRVal val = rValList.rVal; val != null; val = (TokenRVal)val.nextToken)
+            {
+                vals[i] = GenerateFromRVal(val);
+
+                 // A variable is read when its turn comes, not after a later element has changed it.
+                if(val is TokenLVal && i < lastActing)
+                {
+                    CompValuTemp now = new (vals[i].type, this);
+                    vals[i].PushVal(this, val);
+                    now.Pop(this, val);
+                    vals[i] = now;
+                }
+                i++;
+            }
+        }
+        else
+        {
+            for(TokenRVal val = lastRVal; val != null; val = (TokenRVal)val.prevToken)
+                vals[--i] = GenerateFromRVal(val);
         }
 
          // This is the temp that will hold the created list.

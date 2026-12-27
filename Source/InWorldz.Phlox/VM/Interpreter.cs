@@ -762,6 +762,10 @@ namespace InWorldz.Phlox.VM
                         Op_Keyeval();
                         break;
 
+                    case OpCode.swap:
+                        Op_Swap();
+                        break;
+
                     // ---- SLua Tier-2: tables ----
                     case OpCode.pushnil:
                         Op_PushNil();

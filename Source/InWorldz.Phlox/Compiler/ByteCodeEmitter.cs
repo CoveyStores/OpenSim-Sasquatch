@@ -211,6 +211,22 @@ namespace InWorldz.Phlox.Compiler
 
         // ── Binary ops — dispatch via subtemplate name ────────────────────────
 
+        /// <summary>
+        /// The same operator with its right side worked out first, then its left, then the two put in the order the
+        /// operator takes them in. A side's own cast stays with it.
+        /// </summary>
+        public static string BinaryOp(string subtemplate, string lexpr, string rexpr, bool rightFirst)
+        {
+            if (!rightFirst || string.IsNullOrEmpty(subtemplate)) return BinaryOp(subtemplate, lexpr, rexpr);
+            string[] steps = BinaryOp(subtemplate, "<left>", "<right>").Split('\n');
+            int left = System.Array.IndexOf(steps, "<left>");
+            int right = System.Array.IndexOf(steps, "<right>");
+            if (right < left) return BinaryOp(subtemplate, lexpr, rexpr);   // the operator already takes it first
+            string leftCast = right - left > 1 ? "\n" + steps[left + 1] : string.Empty;
+            string rightCast = steps.Length - right > 2 ? "\n" + steps[right + 1] : string.Empty;
+            return $"{rexpr}{rightCast}\n{lexpr}{leftCast}\nswap\n{steps[steps.Length - 1]}";
+        }
+
         public static string BinaryOp(string subtemplate, string lexpr, string rexpr)
         {
             if (string.IsNullOrEmpty(subtemplate))
@@ -297,7 +313,7 @@ namespace InWorldz.Phlox.Compiler
         // ── Compound assignment ops — dispatch via subtemplate ─────────────────
 
         public static string CompoundAssignOp(string subtemplate, bool isGlobal, int index,
-            string subIndex, string expr, bool pushFinal)
+            string subIndex, string expr, bool pushFinal, bool valueFirst = false)
         {
             if (subtemplate == null) return string.Empty;
             string load  = subIndex != null
@@ -314,9 +330,10 @@ namespace InWorldz.Phlox.Compiler
             GetCompoundOp(subtemplate, out op, out cast);
 
             var sb = new StringBuilder();
-            sb.AppendLine(load);
+            if (!valueFirst) sb.AppendLine(load);
             sb.AppendLine(expr);
             if (!string.IsNullOrEmpty(cast)) sb.AppendLine(cast);
+            if (valueFirst) sb.AppendLine(load).AppendLine("swap");
             sb.AppendLine(op);
             sb.AppendLine(store);
             if (pushFinal) sb.AppendLine(reload);

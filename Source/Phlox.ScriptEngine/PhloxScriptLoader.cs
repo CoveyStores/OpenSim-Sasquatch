@@ -63,6 +63,9 @@ namespace Phlox.ScriptEngine
         private static readonly string CACHE_DIR =
             Path.Combine(PhloxEngine.DefaultScriptEnginesPath, "Phlox", "bytecode");
         private const string SCRIPT_EXT = ".plx";
+        // Bytecode in Second Life's order of evaluation. A name of its own, so turning SecondLifeResults on or off never
+        // runs what the other setting compiled.
+        private const string SL_SCRIPT_EXT = ".sl.plx";
         private const int CACHE_PREFIX_LEN = 2;
         private const int MAX_UNLOADED_CACHE = 128;
 
@@ -101,6 +104,7 @@ namespace Phlox.ScriptEngine
         private readonly PhloxExecutionScheduler m_ExeScheduler;
         private readonly WorkArrivedDelegate m_WorkArrived;
         private readonly PhloxEngine m_Engine;
+        private readonly bool m_RightOperandFirst;
 
         // Scripts loaded by asset UUID → compiled script + refcount
         private readonly Dictionary<UUID, LoadedScript> m_LoadedScripts = new();
@@ -187,6 +191,7 @@ namespace Phlox.ScriptEngine
             m_WorkArrived = workArrived;
             m_Engine = engine;
             m_CacheDir = engine?.BytecodeDir ?? CACHE_DIR;
+            m_RightOperandFirst = engine?.Results.SecondLife ?? false;
             m_VersionFile = Path.Combine(m_CacheDir, VERSION_FILE_NAME);
 
             Directory.CreateDirectory(m_CacheDir);
@@ -787,7 +792,7 @@ namespace Phlox.ScriptEngine
         private void RunCompile(CompileJob job)
         {
             var listener = new LogOutputListener(job.Requests.Count > 0 ? job.Requests[0].ItemID : UUID.Zero);
-            var frontend = new CompilerFrontend(listener, ".");
+            var frontend = new CompilerFrontend(listener, ".") { RightOperandFirst = m_RightOperandFirst };
             var sw = Stopwatch.StartNew();
             try
             {
@@ -1217,7 +1222,7 @@ namespace Phlox.ScriptEngine
         private string GetCachePath(UUID assetId)
         {
             string prefix = assetId.ToString().Substring(0, CACHE_PREFIX_LEN);
-            return Path.Combine(m_CacheDir, prefix, assetId.ToString() + SCRIPT_EXT);
+            return Path.Combine(m_CacheDir, prefix, assetId.ToString() + (m_RightOperandFirst ? SL_SCRIPT_EXT : SCRIPT_EXT));
         }
 
         private void AddToUnloadedCache(UUID assetId, CompiledScript script)

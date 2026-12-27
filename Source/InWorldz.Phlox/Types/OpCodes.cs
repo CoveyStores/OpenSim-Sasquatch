@@ -205,7 +205,10 @@ namespace InWorldz.Phlox.Types
         luasort,         // pop comparator(or nil), pop table; in-place sort; push the table
 
         // ---- LSL conditions (additive) ----
-        keyeval          // pop key, push int 1 if it holds as a condition, else 0; booleval for a value known to be a key
+        keyeval,         // pop key, push int 1 if it holds as a condition, else 0; booleval for a value known to be a key
+
+        // ---- the order of evaluation (additive) ----
+        swap             // exchange the two topmost values: an operator's right side ran before its left
     }
 
 

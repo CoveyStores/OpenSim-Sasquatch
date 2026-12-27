@@ -123,6 +123,34 @@ public class NotecardFetchLossTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The fetch fails on a pool thread after the script has gone idle: the error is shouted without a pause, which would
+    /// put the idle script to sleep with nothing to wake it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Read_ThatFailsAfterTheScriptWentIdle_LeavesTheScriptHearingEvents(bool throws)
+    {
+        SchedulerHarness h = NewHarness();
+        UUID asset = UUID.Random();
+        AddCardItem(h, asset, UUID.Random());
+        UUID script = h.RezScript(Reader);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("entry")));
+        FetchOf fetch = FetchOf.Install(h.Scene, asset);
+        fetch.Gate = new ManualResetEventSlim();
+        fetch.Answer = () => throws ? throw new InvalidOperationException("no asset server") : null;
+
+        h.Engine.PostScriptEvent(script, "touch_start", new object[] { 1 });
+        Assert.True(h.PumpUntil(() => h.Said.Contains("asked") && h.RunStateOf(script) == "Waiting"));
+        fetch.Gate.Set();
+        Assert.True(h.PumpUntil(() => h.SaidOn.Any(m => m.Channel == DebugChannel)));
+        h.Engine.PostScriptEvent(script, "touch_start", new object[] { 1 });
+
+        Assert.True(h.PumpUntil(() => h.Said.Count(m => m == "asked") == 2, TimeSpan.FromSeconds(10)),
+            "the script stopped hearing events: " + h.RunStateOf(script));
+    }
+
     private static byte[] NotecardBytes(string text)
         => Encoding.UTF8.GetBytes("Linden text version 2\n{\nLLEmbeddedItems version 1\n{\ncount 0\n}\nText length "
                                   + Encoding.UTF8.GetByteCount(text) + "\n" + text + "}");
