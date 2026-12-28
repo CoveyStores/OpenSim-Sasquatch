@@ -270,6 +270,22 @@ namespace Phlox.ScriptEngine
             ChatSleep();
         }
 
+        /// <summary>Refuses a call in this engine's words, or with SecondLifeResults in Second Life's.</summary>
+        private void Refuse(string errorText, string secondLife) => ShoutError(Results.SecondLife ? secondLife : errorText);
+
+        /// <summary>The four effects Second Life stopped making: there they cost their old 100 ms and say nothing.</summary>
+        private void OldParticles(string function)
+        {
+            if (Results.SecondLife) ScriptSleep(100);
+            else Deprecated(function);
+        }
+
+        private void NoNotecard(string name)
+        {
+            Refuse("Notecard '" + name + "' could not be found.", SecondLifeErrors.NoNotecard(name));
+            ChatSleep();
+        }
+
         // Halcyon's three wrappers of ScriptShoutError, with their texts (LSLSystemAPI.cs:14497-14513).
         // Used where Halcyon raised them and Phlox was silent.
         private void LSLError(string msg) => ScriptShoutError("LSL Runtime Error: " + msg);
@@ -421,7 +437,7 @@ namespace Phlox.ScriptEngine
                             asset == null ? "the asset service returned no asset"
                             : asset.Data == null ? "the asset has no data"
                             : "the asset is of type " + asset.Type + ", not a notecard");
-                        ShoutError("Notecard '" + cardName + "' could not be found.");
+                        NoNotecard(cardName);
                         return;
                     }
                     var card = new PhloxNotecardCache.Card(HasEmbeddedItems(asset.Data) ? string.Empty : StripNotecardHeader(asset.Data));
@@ -432,7 +448,7 @@ namespace Phlox.ScriptEngine
                 {
                     if (logAs != null) m_log.LogError("[PhloxAPI]: {0} ex: {1}", logAs, ex.Message);
                     LogNotecardFetchFailed(cardName, assetId, ex.Message);
-                    ShoutError("Notecard '" + cardName + "' could not be found.");
+                    NoNotecard(cardName);
                 }
             });
             cache?.CacheCheck();
@@ -657,7 +673,8 @@ namespace Phlox.ScriptEngine
         {
             if (ShoutErrorFilter != null && !ShoutErrorFilter(errorText))
                 return;
-            HostSimChat(CapChatBytes("Script error: " + errorText), ChatTypeEnum.Say, DEBUG_CHANNEL);
+            // Second Life says the error alone, so with SecondLifeResults nothing goes in front of it
+            HostSimChat(CapChatBytes(Results.SecondLife ? errorText : "Script error: " + errorText), ChatTypeEnum.Say, DEBUG_CHANNEL);
         }
 
         /// <summary>
@@ -1642,7 +1659,8 @@ namespace Phlox.ScriptEngine
 		{
 			if (channel == 0)
 			{
-				ScriptShoutError("llRegionSay: cannot use channel 0");
+				Refuse("llRegionSay: cannot use channel 0", SecondLifeErrors.RegionSayChannel);
+				ChatSleep();
 				return;
 			}
 			msg = CapCharacters(msg, MaxRegionSayCharacters);
@@ -1713,7 +1731,10 @@ namespace Phlox.ScriptEngine
         {
             ScriptSleep(2000);
             if (!UUID.TryParse(user, out UUID targetID) || targetID == UUID.Zero)
+            {
+                if (Results.SecondLife) ShoutError(SecondLifeErrors.MessageNobody);
                 return;
+            }
 
             IMessageTransferModule tr = World?.RequestModuleInterface<IMessageTransferModule>();
             if (tr == null)
@@ -1761,7 +1782,14 @@ namespace Phlox.ScriptEngine
 			// Halcyon's checks and errors, in its order (LSLSystemAPI.cs:8816-8846); each refuses the
 			// dialog (no 1 s sleep). SL: "An error will be shouted on DEBUG_CHANNEL, if there are more than 12 buttons"; a label
 			// of length zero or over 24 fails too. Halcyon counts characters, as here.
+			if (Results.SecondLife && (!UUID.TryParse(avatar, out UUID asked) || asked == UUID.Zero)) { ScriptSleep(1000); return; }
 			if (!UUID.TryParse(avatar, out UUID avatarId)) { LSLError("First parameter to llDialog needs to be a key"); return; }
+			if (Results.SecondLife
+				&& SecondLifeErrors.InDialog(message, buttons?.Data ?? [], static button => button is string) is string wrong)
+			{
+				ShoutError(wrong);
+				return;
+			}
 			if (buttons != null && buttons.Length > 12) { LSLError("No more than 12 buttons can be shown"); return; }
 
 			var buttonList = new List<string>();
@@ -1816,9 +1844,14 @@ namespace Phlox.ScriptEngine
             if (!UUID.TryParse(avatar, out UUID av)) { LSLError("First parameter to llDialog needs to be a key"); return; }
             // Halcyon sends NULL_KEY's text box to no one and still takes the 1 s (LSLSystemAPI.cs:5780-5791).
             if (av == UUID.Zero) { ScriptSleep(1000); return; }
+            if (Results.SecondLife && string.IsNullOrEmpty(message))
+            {
+                ShoutError("llTextBox: must supply a message");
+                return;
+            }
             if (message != null && message.Length > 1024) message = message.Substring(0, 1024);
             dm.SendTextBoxToUser(av, message, chat_channel, m_host.Name, m_host.UUID, m_host.OwnerID);
-            ScriptSleep(1000);
+            if (!Results.SecondLife) ScriptSleep(1000);
         }
 
         // ── Object info ────────────────────────────────────────────────────────
@@ -1917,7 +1950,11 @@ namespace Phlox.ScriptEngine
             if (s.Sandbox)          flags |= REGION_FLAG_SANDBOX;
             return flags;
         }
-        public string llGetSimulatorHostname() => World?.RegionInfo?.ExternalHostName ?? string.Empty;   // as Halcyon (Scene.GetEnv "simulator_hostname")
+        public string llGetSimulatorHostname()
+        {
+            if (Results.SecondLife) ScriptSleep(10000);
+            return World?.RegionInfo?.ExternalHostName ?? string.Empty;   // as Halcyon (Scene.GetEnv "simulator_hostname")
+        }
         public string llGetDate() => DateTime.UtcNow.ToString("yyyy-MM-dd");
         public string llGetTimestamp() => DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.ffffffZ");
         /// <summary>The source of "now" for llGetWallclock; a test replaces it with a fixed instant.</summary>
@@ -2026,7 +2063,9 @@ namespace Phlox.ScriptEngine
         public void llSetPos(Vector3 pos)
         {
             if (m_host == null) return;
-            SetPrimLocalPos(m_host, pos);
+            // Second Life moves nothing that physics moves
+            if (!Results.SecondLife || m_host.ParentGroup.IsAttachment || !m_host.ParentGroup.UsesPhysics)
+                SetPrimLocalPos(m_host, pos);
             ScriptSleep(200);
         }
         // Halcyon llGetRot and SL: on an attachment's root, the wearer's rotation. The same read as PRIM_ROTATION.
@@ -2311,9 +2350,9 @@ namespace Phlox.ScriptEngine
                     World.GetScenePresence(m_host.ParentGroup.AttachedAvatar)?.SetConstantForce(force, local != 0);
                     return;
                 }
-                if ((m_host.ParentGroup.RootPart.Flags & PrimFlags.Physics) == 0) return;
-                PhysicsActor pa = m_host.ParentGroup.RootPart.PhysActor;
-                if (pa == null) return;
+                // Second Life keeps it for when the object turns physical, as YEngine does
+                if (!Results.Corrected && ((m_host.ParentGroup.RootPart.Flags & PrimFlags.Physics) == 0
+                    || m_host.ParentGroup.RootPart.PhysActor == null)) return;
                 if (local != 0) force *= m_host.GetWorldRotation();
                 m_host.ParentGroup.RootPart.SetForce(force, local != 0);   // stores it and passes it to the actor
             }
@@ -2335,9 +2374,9 @@ namespace Phlox.ScriptEngine
             try
             {
                 if (m_host?.ParentGroup == null || m_host.ParentGroup.IsDeleted) return;
-                if ((m_host.ParentGroup.RootPart.Flags & PrimFlags.Physics) == 0) return;
-                PhysicsActor pa = m_host.ParentGroup.RootPart.PhysActor;
-                if (pa == null) return;
+                // Second Life keeps it for when the object turns physical, as YEngine does
+                if (!Results.Corrected && ((m_host.ParentGroup.RootPart.Flags & PrimFlags.Physics) == 0
+                    || m_host.ParentGroup.RootPart.PhysActor == null)) return;
                 if (local != 0) torque *= m_host.GetWorldRotation();
                 m_host.ParentGroup.RootPart.SetTorque(torque, local != 0);   // stores it for llGetTorque and passes it to the actor
             }
@@ -2556,6 +2595,20 @@ namespace Phlox.ScriptEngine
         public int llGetStatus(int status)
         {
             if (m_host == null) return 0;
+            if (Results.SecondLife)
+            {
+                // Shadows are not a status there any more, and something worn counts as physical
+                if (status == STATUS_CAST_SHADOWS) return 0;
+                if (status == STATUS_PHYSICS && m_host.ParentGroup.IsAttachment) return 1;
+
+                // Several at once: whether all of them are on
+                if (status > 0 && !System.Numerics.BitOperations.IsPow2(status))
+                {
+                    for (int rest = status; rest != 0; rest &= rest - 1)
+                        if (llGetStatus(rest & -rest) == 0) return 0;
+                    return 1;
+                }
+            }
             uint flags = m_host.GetEffectiveObjectFlags();
             switch (status)
             {
@@ -2586,17 +2639,14 @@ namespace Phlox.ScriptEngine
         // Phlox's constants define (DefaultConstants VEHICLE_*) - and its LSLError on anything else or a NaN
         // (LSLSystemAPI.cs:8541-8621). An invalid call is not applied and returns before Halcyon's PhySleep.
         private static bool VehicleTypeValid(int t) => (t >= 0 && t <= 5) || t == 10001 || t == 10002;
-        private static bool VehicleFloatParamValid(int p) =>
-            ((p >= 24 && p <= 40) && p != 30 && p != 31 && p != 34 && p != 35) || (p >= 11001 && p <= 11006);
-        private static bool VehicleVectorParamValid(int p) =>
-            (p >= 16 && p <= 20) || p == 30 || p == 31 || p == 34 || p == 35 || p == 12001 || p == 12002;
         private static bool VehicleRotationParamValid(int p) => p == 44;
 
         public void llSetVehicleType(int type)
         {
             if (m_host?.ParentGroup != null && !m_host.ParentGroup.IsDeleted && !VehicleTypeValid(type))
             {
-                LSLError("llSetVehicleType(" + type.ToString() + ") is not valid.");
+                // Second Life says nothing of it
+                if (!Results.SecondLife) LSLError("llSetVehicleType(" + type.ToString() + ") is not valid.");
                 return;
             }
             try
@@ -2611,9 +2661,10 @@ namespace Phlox.ScriptEngine
         {
             // A vector parameter takes <value, value, value> (Halcyon :8577; SOPVehicle.ProcessFloatVehicleParam).
             if (m_host?.ParentGroup != null && !m_host.ParentGroup.IsDeleted
-                && (float.IsNaN(value) || !(VehicleFloatParamValid(param) || VehicleVectorParamValid(param))))
+                && (float.IsNaN(value) || !(ScriptVehicles.IsFloat(param) || ScriptVehicles.IsVector(param))))
             {
-                LSLError("llSetVehicleFloatParam(" + param.ToString() + ", " + value.ToString() + ") is not valid.");
+                if (Results.SecondLife) ShoutError(SecondLifeErrors.VehicleParameter("float", param));
+                else LSLError("llSetVehicleFloatParam(" + param.ToString() + ", " + value.ToString() + ") is not valid.");
                 return;
             }
             try
@@ -2627,9 +2678,10 @@ namespace Phlox.ScriptEngine
         public void llSetVehicleVectorParam(int param, Vector3 vec)
         {
             if (m_host?.ParentGroup != null && !m_host.ParentGroup.IsDeleted
-                && (float.IsNaN(vec.X) || float.IsNaN(vec.Y) || float.IsNaN(vec.Z) || !VehicleVectorParamValid(param)))
+                && (float.IsNaN(vec.X) || float.IsNaN(vec.Y) || float.IsNaN(vec.Z) || !ScriptVehicles.IsVector(param)))
             {
-                LSLError("llSetVehicleVectorParam(" + param.ToString() + ", " + vec.ToString() + ") is not valid.");
+                if (Results.SecondLife) ShoutError(SecondLifeErrors.VehicleParameter("vector", param));
+                else LSLError("llSetVehicleVectorParam(" + param.ToString() + ", " + vec.ToString() + ") is not valid.");
                 return;
             }
             try
@@ -2736,6 +2788,13 @@ namespace Phlox.ScriptEngine
                     return;
                 }
 
+
+                if (Results.SecondLife && keyframes.Length > 0
+                    && ScriptPrimRules.KeyframeProblem(keyframes.Data, options.Data) is { } problem)
+                {
+                    ShoutError(problem);
+                    return;
+                }
 
                 int dataType = KFM_ROTATION | KFM_TRANSLATION; // Both = default
                 int mode = KFM_FORWARD;
@@ -2878,7 +2937,8 @@ namespace Phlox.ScriptEngine
             TaskInventoryItem item = FindInventoryItem(name, (int)AssetType.LSLText);
             if (item == null)
             {
-                ScriptShoutError("llResetOtherScript: script '" + name + "' not found");
+                Refuse("llResetOtherScript: script '" + name + "' not found", SecondLifeErrors.NoScriptToReset(name));
+                ChatSleep();
                 return;
             }
             // SL wiki, llResetOtherScript, Caveats: "If the script is not running, this call has no effect, even after the
@@ -2963,7 +3023,8 @@ namespace Phlox.ScriptEngine
             TaskInventoryItem item = FindInventoryItem(name, (int)AssetType.LSLText);
             if (item == null)
             {
-                ScriptShoutError("llGetScriptState: script '" + name + "' not found");
+                Refuse("llGetScriptState: script '" + name + "' not found", SecondLifeErrors.NoScript(name));
+                ChatSleep();
                 return 0;
             }
             // Halcyon asks the engine (EngineInterface.GetScriptState). A script another engine of the region runs is asked
@@ -2982,7 +3043,8 @@ namespace Phlox.ScriptEngine
             TaskInventoryItem item = FindInventoryItem(name, (int)AssetType.LSLText);
             if (item == null)
             {
-                ScriptShoutError("llSetScriptState: script '" + name + "' not found");
+                Refuse("llSetScriptState: script '" + name + "' not found", SecondLifeErrors.NoScript(name));
+                ChatSleep();
                 return;
             }
             // SL wiki, llSetScriptState, Caveats: it "Cannot be used to restart a script that has encountered a run-time
@@ -3017,6 +3079,14 @@ namespace Phlox.ScriptEngine
         /// </summary>
         private int RemoteLoadScriptPin(string target, string name, int pin, int running, int start_param, bool doShout)
         {
+            if (Results.SecondLife && UUID.TryParse(target, out UUID own) && own == m_host.UUID)
+            {
+                ShoutError(FindInventoryItem(name, (int)AssetType.LSLText) == null
+                    ? SecondLifeErrors.NoItem(name) : SecondLifeErrors.LoadIntoItself(m_host.Name));
+                ScriptSleep(3000);
+                return 0;
+            }
+
             if (pin == 0)
             {
                 ScriptShoutError("llRemoteLoadScriptPin: PIN cannot be zero.");
@@ -3387,9 +3457,24 @@ namespace Phlox.ScriptEngine
                 perm &= ~PERMISSION_TELEPORT;
             }
 
+            // The whole request is refused, not only the camera
+            if (Results.SecondLife && (perm & SlConst.PERMISSION_CONTROL_CAMERA) != 0 && agentID != UUID.Zero
+                && !(m_host.ParentGroup.IsAttachment && agentID == m_host.ParentGroup.AttachedAvatar)
+                && !m_host.ParentGroup.HasSittingAvatar(agentID))
+            {
+                ShoutError(SecondLifeErrors.CameraControl);
+                return;
+            }
+
             if (agentID == UUID.Zero || perm == 0)
             {
                 EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
+                // Second Life lets go of the permissions without an event
+                if (Results.SecondLife)
+                {
+                    if (agentID == UUID.Zero) ShoutError(SecondLifeErrors.NoAgentToAsk);
+                    return;
+                }
                 m_ScriptEngine.PostScriptEvent(m_itemID, new EventParams(
                     "run_time_permissions", new object[] { 0 },
                     new DetectParams[0]));
@@ -3469,7 +3554,12 @@ namespace Phlox.ScriptEngine
             if (item == null) return;
             if ((item.PermsMask & PERMISSION_TAKE_CONTROLS) == 0)
             {
-                ShoutError("llTakeControls: PERMISSION_TAKE_CONTROLS not granted.");
+                Refuse("llTakeControls: PERMISSION_TAKE_CONTROLS not granted.", SecondLifeErrors.NoControlsPermission);
+                return;
+            }
+            if (Results.SecondLife && controls == 0)
+            {
+                ShoutError(SecondLifeErrors.NoControls);
                 return;
             }
             ScenePresence sp = World.GetScenePresence(item.PermsGranter);
@@ -3684,7 +3774,11 @@ namespace Phlox.ScriptEngine
             // Requires PERMISSION_CONTROL_CAMERA (0x800 = 2048)
             TaskInventoryItem item = GetInventorySelf();
             if (item == null) return;
-            if ((item.PermsMask & PERMISSION_CONTROL_CAMERA) == 0) return;
+            if ((item.PermsMask & PERMISSION_CONTROL_CAMERA) == 0)
+            {
+                if (Results.SecondLife) ShoutError(SecondLifeErrors.NoCameraPermission);
+                return;
+            }
             ScenePresence sp = World.GetScenePresence(item.PermsGranter);
             if (sp == null || sp.IsChildAgent) return;
 
@@ -3961,7 +4055,7 @@ namespace Phlox.ScriptEngine
             if (item == null) return;
             if ((item.PermsMask & SlConst.PERMISSION_ATTACH) == 0)
             {
-                ShoutError("llAttachToAvatar: PERMISSION_ATTACH not granted.");
+                Refuse("llAttachToAvatar: PERMISSION_ATTACH not granted.", SecondLifeErrors.NoAgentToAttachTo);
                 return;
             }
             // YEngine (LSL_Api.llAttachToAvatar): only the object's owner can be attached to.
@@ -4057,14 +4151,15 @@ namespace Phlox.ScriptEngine
         public void llDetachFromAvatar()
         {
             if (m_host == null) return;
-            if (!m_host.ParentGroup.IsAttachment) return;
+            if (!m_host.ParentGroup.IsAttachment && !Results.SecondLife) return;
             TaskInventoryItem item = GetInventorySelf();
             if (item == null) return;
             if ((item.PermsMask & SlConst.PERMISSION_ATTACH) == 0)
             {
-                ShoutError("llDetachFromAvatar: PERMISSION_ATTACH not granted.");
+                Refuse("llDetachFromAvatar: PERMISSION_ATTACH not granted.", SecondLifeErrors.NoDetachPermission);
                 return;
             }
+            if (!m_host.ParentGroup.IsAttachment) return;
             // The permission must be the owner's (SL; Halcyon LSLSystemAPI.cs:3847-3848, silently otherwise).
             if (item.PermsGranter != m_host.OwnerID) return;
             IAttachmentsModule attachMod = World.RequestModuleInterface<IAttachmentsModule>();
@@ -4472,7 +4567,8 @@ namespace Phlox.ScriptEngine
                 TaskInventoryItem item = GetInventorySelf();
                 if (item == null || (item.PermsMask & PERMISSION_TELEPORT) == 0)
                 {
-                    ShoutError(fn + ": Script trying to teleport an agent but PERMISSION_TELEPORT permission not set!");
+                    Refuse(fn + ": Script trying to teleport an agent but PERMISSION_TELEPORT permission not set!",
+                        SecondLifeErrors.NoTeleportPermission);
                     return null;
                 }
                 if (item.PermsGranter != agentId)
@@ -4705,9 +4801,9 @@ namespace Phlox.ScriptEngine
             if (sp == null || sp.IsChildAgent) return string.Empty;
             try
             {
-                // OpenSim's Animator exposes CurrentMovementAnimation as a string (e.g. "Standing", "Walking")
-                string anim = sp.Animator?.CurrentMovementAnimation;
-                return anim ?? string.Empty;
+                // The animator's own name for it, such as STAND; a script gets "Standing"
+                string anim = sp.Animator?.CurrentMovementAnimation ?? string.Empty;
+                return Results.Corrected ? ScriptAnimations.NameOf(anim) : anim;
             }
             catch { return string.Empty; }
         }
@@ -4745,7 +4841,8 @@ namespace Phlox.ScriptEngine
         {
             UUID animID = InventoryAnimation(part, anim);
             if (animID == UUID.Zero && !string.IsNullOrEmpty(anim))
-                animID = OpenSim.Region.Framework.Scenes.Animation.DefaultAvatarAnimations.GetDefaultAnimation(anim);
+                animID = Results.SecondLife ? ScriptAnimations.Find(part, anim, byKey: false)
+                    : DefaultAvatarAnimations.GetDefaultAnimation(anim);
             if (animID == UUID.Zero) ScriptShoutError("Could not find animation '" + anim + "'");
             return animID;
         }
@@ -4799,7 +4896,10 @@ namespace Phlox.ScriptEngine
         private void StartAnimation(SceneObjectPart part, string anim)
         {
             TaskInventoryItem item = GetInventorySelf();
-            if (item == null || item.PermsGranter == UUID.Zero) return;
+            if (item == null) return;
+            if (Results.SecondLife && (item.PermsMask & PERMISSION_TRIGGER_ANIMATION) == 0)
+                ShoutError(SecondLifeErrors.NoAnimatePermission);
+            if (item.PermsGranter == UUID.Zero) return;
             if ((item.PermsMask & PERMISSION_TRIGGER_ANIMATION) == 0) return;
 
             ScenePresence sp = World?.GetScenePresence(item.PermsGranter);
@@ -4815,14 +4915,21 @@ namespace Phlox.ScriptEngine
         private void StopAnimation(SceneObjectPart part, string anim)
         {
             TaskInventoryItem item = GetInventorySelf();
-            if (item == null || item.PermsGranter == UUID.Zero) return;
+            if (item == null) return;
+            if (Results.SecondLife && (item.PermsMask & PERMISSION_TRIGGER_ANIMATION) == 0)
+                ShoutError(SecondLifeErrors.NoStopAnimationPermission);
+            if (item.PermsGranter == UUID.Zero) return;
             if ((item.PermsMask & PERMISSION_TRIGGER_ANIMATION) == 0) return;
 
             ScenePresence sp = World?.GetScenePresence(item.PermsGranter);
             if (sp == null || sp.IsChildAgent) { AnimationGranterAbsent(); return; }
 
             UUID animID = AnimationToStop(part, anim);
-            if (animID == UUID.Zero) return;
+            if (animID == UUID.Zero)
+            {
+                if (Results.SecondLife) ShoutError(SecondLifeErrors.NoAnimationToStop(anim));
+                return;
+            }
 
             sp.Animator.RemoveAnimation(animID, false);
             sp.TriggerScenePresenceUpdated();
@@ -4837,19 +4944,19 @@ namespace Phlox.ScriptEngine
             bool hasAnimPerm = (item.PermsMask & PERMISSION_OVERRIDE_ANIMATIONS) != 0;
             if (!hasAnimPerm && !HasExperiencePermission(agentId))
             {
-                ShoutError("llGetAnimationOverride: requires PERMISSION_OVERRIDE_ANIMATIONS or experience permission");
+                if (!Results.SecondLife)
+                    ShoutError("llGetAnimationOverride: requires PERMISSION_OVERRIDE_ANIMATIONS or experience permission");
                 return string.Empty;
             }
 
             ScenePresence sp = World?.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent) return string.Empty;
 
-            UUID overrideAnim = sp.Overrides.GetOverriddenAnimation(anim_state);
-            if (overrideAnim == UUID.Zero) return string.Empty;
-
-            if (DefaultAvatarAnimations.AnimsNamesbyUUID.TryGetValue(overrideAnim, out string animName))
-                return animName;
-            return overrideAnim.ToString();
+            string movement = ScriptAnimations.MovementOf(anim_state);
+            if (movement == null) return string.Empty;
+            UUID overrideAnim = sp.Overrides.GetOverriddenAnimation(movement);
+            if (overrideAnim == UUID.Zero) return ScriptAnimations.DefaultOf(anim_state);
+            return ScriptAnimations.NameOf(m_host, overrideAnim);
         }
         public void llSetAnimationOverride(string anim_state, string anim)
         {
@@ -4858,36 +4965,35 @@ namespace Phlox.ScriptEngine
             TaskInventoryItem item = GetInventorySelf();
             if (item == null) return;
             UUID agentId = item.PermsGranter;
-            if (agentId == UUID.Zero) return;
+            if (agentId == UUID.Zero && !Results.SecondLife) return;
 
             bool hasAnimPerm = (item.PermsMask & PERMISSION_OVERRIDE_ANIMATIONS) != 0;
             if (!hasAnimPerm && !HasExperiencePermission(agentId))
             {
-                ShoutError("llSetAnimationOverride: requires PERMISSION_OVERRIDE_ANIMATIONS or experience permission");
+                Refuse("llSetAnimationOverride: requires PERMISSION_OVERRIDE_ANIMATIONS or experience permission",
+                    "llSetAnimationOverride error: " + SecondLifeErrors.OverridePermission);
                 return;
             }
 
             ScenePresence sp = World.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent) return;
 
-            UUID animID = UUID.Zero;
-            if (!UUID.TryParse(anim, out animID))
+            // The avatar code keeps an override under its own name for the state
+            string movement = ScriptAnimations.MovementOf(anim_state);
+            if (movement == null)
             {
-                animID = DefaultAvatarAnimations.GetDefaultAnimation(anim);
-                if (animID == UUID.Zero)
-                {
-                    TaskInventoryItem animItem = FindInventoryItem(anim, (int)AssetType.Animation);
-                    animID = animItem?.AssetID ?? UUID.Zero;
-                }
-            }
-
-            if (animID == UUID.Zero)
-            {
-                ShoutError("llSetAnimationOverride: animation '" + anim + "' not found");
+                if (!Results.SecondLife) ShoutError("llSetAnimationOverride: no animation state '" + anim_state + "'");
                 return;
             }
 
-            sp.Overrides.SetOverride(anim_state, animID);
+            UUID animID = ScriptAnimations.Find(m_host, anim, byKey: !Results.SecondLife);
+            if (animID == UUID.Zero)
+            {
+                if (!Results.SecondLife) ShoutError("llSetAnimationOverride: animation '" + anim + "' not found");
+                return;
+            }
+
+            sp.SetAnimationOverride(movement, animID);
 
             m_log.LogDebug("[PhloxAPI]: llSetAnimationOverride: {0} -> {1} for {2}",
                 anim_state, animID, sp.Name);
@@ -4911,7 +5017,9 @@ namespace Phlox.ScriptEngine
             ScenePresence sp = World.GetScenePresence(agentId);
             if (sp == null || sp.IsChildAgent) return;
 
-            sp.Overrides.SetOverride(anim_state, UUID.Zero);
+            string movement = anim_state == "ALL" ? anim_state : ScriptAnimations.MovementOf(anim_state);
+            if (movement == null) return;
+            sp.SetAnimationOverride(movement, UUID.Zero);
 
             m_log.LogDebug("[PhloxAPI]: llResetAnimationOverride: cleared {0} for {1}",
                 anim_state, sp.Name);
@@ -4950,7 +5058,7 @@ namespace Phlox.ScriptEngine
             if (!UUID.TryParse(id, out UUID key)) { ReturnQueryKey(Results.SecondLife ? UUID.Random() : UUID.Zero); return; }
             UUID requestID = NewDataserverQuery();   // On the one dataserver path
             // Halcyon's 100 ms (LSLSystemAPI.cs:14852-14857).
-            m_ScriptEngine.SysReturn(m_itemID, requestID.ToString(), 100);
+            m_ScriptEngine.SysReturn(m_itemID, requestID.ToString(), Results.SecondLife ? 0 : 100);
 
             // Fire the dataserver event with the name (synchronous in Phlox)
             string name = string.Empty;
@@ -5244,7 +5352,9 @@ namespace Phlox.ScriptEngine
 		private DetectVariables GetDetect(int n)
 		{
 			var vars = m_thisScript?.ScriptState?.RunningEvent?.DetectVars;
-			return vars != null && n >= 0 && n < vars.Length ? vars[n] : InvalidDetect();
+			if (vars != null && n >= 0 && n < vars.Length) return vars[n];
+			// In Second Life an event that detected nothing at all reads as zeros
+			return Results.SecondLife && (vars == null || vars.Length == 0) ? new DetectVariables() : InvalidDetect();
 		}
 
 		/// <summary>
@@ -5259,7 +5369,7 @@ namespace Phlox.ScriptEngine
 			TouchUV = new Vector3(-1f, -1f, 0f),
 		};
 
-        public string llDetectedName(int n) => GetDetect(n).Name ?? string.Empty;
+        public string llDetectedName(int n) => GetDetect(n).Name ?? (Results.SecondLife ? UUID.Zero.ToString() : string.Empty);
         public string llDetectedKey(int n) => GetDetect(n).Key ?? UUID.Zero.ToString();
         public string llDetectedOwner(int n) => GetDetect(n).Owner ?? UUID.Zero.ToString();
         public int llDetectedType(int n) => GetDetect(n).Type;
@@ -5330,6 +5440,9 @@ namespace Phlox.ScriptEngine
             if (!IsOurs()) return;
             m_ScriptEngine.AsyncCommands?.SensorRepeatPlugin.SenseOnce(
                 m_localID, m_itemID, name, keyID, type, range, arc, m_host);
+            // It ended a repeat, which must not come back when the script's state is restored
+            if (Results.SecondLife && !ScriptSensors.FindsNothing(type, range))
+                m_thisScript.ScriptState.MiscAttributes.Remove((int)RuntimeState.MiscAttr.SensorRepeat);
         }
 
         public void llSensorRepeat(string name, string id, int type, float range, float arc, float rate)
@@ -5664,9 +5777,12 @@ namespace Phlox.ScriptEngine
             }
             if (item == null)
             {
-                ShoutError($"Could not find item '{inventory}'");
+                Refuse($"Could not find item '{inventory}'", SecondLifeErrors.NothingToGiveNamed(inventory));
                 return;
             }
+
+            // Second Life gives a prim nothing it already holds
+            if (Results.SecondLife && destId == m_host.UUID) return;
 
             // YEngine's delivery (a prim, or an avatar here, elsewhere or offline); no null client.
             if (GiveTaskItem(m_host, item, destId, out string failure) != IW_DELIVER_OK)
@@ -5691,8 +5807,12 @@ namespace Phlox.ScriptEngine
                     return;
                 }
 
-                List<UUID> itemIDs = ListedItems(m_host, inventory, shoutMissing: true);
-                if (itemIDs.Count == 0) return;
+                List<UUID> itemIDs = ListedItems(m_host, inventory, shoutMissing: !Results.SecondLife);
+                if (itemIDs.Count == 0)
+                {
+                    if (Results.SecondLife) ShoutError(SecondLifeErrors.NothingToGive);
+                    return;
+                }
 
                 if (GiveTaskItems(m_host, destId, folder, itemIDs, out string failure) != IW_DELIVER_OK)
                     ShoutError($"Failed to give inventory list: {failure}");
@@ -5749,6 +5869,7 @@ namespace Phlox.ScriptEngine
                     }
                 }
             }
+            if (itemId == UUID.Zero && Results.SecondLife) ShoutError(SecondLifeErrors.NoItem(item));
             if (itemId != UUID.Zero) m_host.Inventory.RemoveInventoryItem(itemId);
         }
 
@@ -5859,7 +5980,7 @@ namespace Phlox.ScriptEngine
             if (notecard == UUID.Zero)
             {
                 // Halcyon LSLSystemAPI.cs:14543-14547, the error, then its 100 ms (which replaces the 15).
-                ScriptShoutError("Notecard '" + name + "' could not be found.");
+                NoNotecard(name);
                 NotecardSleep(NOTECARD_COUNT_ERROR_DELAY);
                 return UnansweredQuery();
             }
@@ -5881,7 +6002,7 @@ namespace Phlox.ScriptEngine
             if (notecard == UUID.Zero)
             {
                 // Halcyon GetNotecardSegment, LSLSystemAPI.cs:14624-14628 (no delay after it).
-                ScriptShoutError("Notecard '" + name + "' could not be found.");
+                NoNotecard(name);
                 return UnansweredQuery();
             }
             UUID queryID = NewDataserverQuery();
@@ -5895,7 +6016,7 @@ namespace Phlox.ScriptEngine
             // Faithful port: read a segment of a notecard line (offset + length)
             if (m_host == null || string.IsNullOrEmpty(name)) return UUID.Zero.ToString();
             UUID notecard = NotecardAssetIn(m_host, name);
-            if (notecard == UUID.Zero) { ScriptShoutError("Notecard '" + name + "' could not be found."); return UUID.Zero.ToString(); }
+            if (notecard == UUID.Zero) { NoNotecard(name); return UUID.Zero.ToString(); }
             UUID queryID = NewDataserverQuery();
             int lineNum = line;
             bool cached = AnswerNotecardRead(notecard, queryID, c => NotecardSegmentAnswer(c, lineNum, startOffset, maxLength),
@@ -5911,7 +6032,7 @@ namespace Phlox.ScriptEngine
             string notRead = Results.Corrected ? OpenSim.Region.ScriptEngine.Shared.ScriptBase.ScriptBaseClass.NAK : "\n\n\n";
             if (m_host == null || string.IsNullOrEmpty(name)) return notRead;
             TaskInventoryItem item = FindInventoryItem(name, (int)AssetType.Notecard);
-            if (item == null) { ShoutError("Notecard '" + name + "' not found."); return notRead; }
+            if (item == null) { Refuse("Notecard '" + name + "' not found.", SecondLifeErrors.NoNotecard(name)); return notRead; }
             try
             {
                 AssetBase asset = World.AssetService.Get(item.AssetID.ToString());
@@ -5927,7 +6048,7 @@ namespace Phlox.ScriptEngine
             // SL: synchronous search for text in a notecard — returns line number or -1
             if (m_host == null || string.IsNullOrEmpty(name)) return -1;
             TaskInventoryItem item = FindInventoryItem(name, (int)AssetType.Notecard);
-            if (item == null) { ShoutError("Notecard '" + name + "' not found."); return -1; }
+            if (item == null) { Refuse("Notecard '" + name + "' not found.", SecondLifeErrors.NoNotecard(name)); return -1; }
             try
             {
                 AssetBase asset = World.AssetService.Get(item.AssetID.ToString());
@@ -6530,14 +6651,14 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
             if (Util.GetDistanceTo(pos, m_host.AbsolutePosition) > 10f)
             {
-                ShoutError("Unable to create requested object. Position exceeds 10m distance limit.");
+                if (!Results.SecondLife) ShoutError("Unable to create requested object. Position exceeds 10m distance limit.");
                 return null;
             }
 
             TaskInventoryItem item = FindInventoryItem(inventory, -1);
             if (item == null)
             {
-                ShoutError("Unable to create requested object. Inventory item '" + inventory + "' not found.");
+                Refuse("Unable to create requested object. Inventory item '" + inventory + "' not found.", SecondLifeErrors.NoObject(inventory));
                 ScriptSleep(100);
                 return null;
             }
@@ -6558,7 +6679,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 ShoutError("Object '" + m_host.ParentGroup.Name + "' is unable to create object '" + inventory + "' at <" + spos + ">. The object failed to rez");
                 return null;
             }
-            ScriptSleep(100);
+            ScriptSleep(Results.SecondLife ? 200 : 100);
             return rezzed;
         }
         /// <summary>
@@ -6872,7 +6993,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             {
                 // Halcyon's text (the SL wiki says only that an error is shouted).
                 ScriptShoutError("Script trying to link but PERMISSION_CHANGE_LINKS permission not set!");
-                ScriptSleep(1000);
+                if (!Results.SecondLife) ScriptSleep(1000);
                 return;
             }
             // SL (wiki llCreateLink, https://wiki.secondlife.com/wiki/LlCreateLink): if PERMISSION_CHANGE_LINKS was
@@ -6938,7 +7059,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             group1.HasGroupChanged = true;
             group1.ScheduleGroupForFullUpdate();
 
-            ScriptSleep(1000);
+            ScriptSleep(Results.SecondLife ? 100 : 1000);
             return null;
         }
 
@@ -6952,8 +7073,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (item == null) return;
             if (!AutomaticLinkPermission && (item.PermsMask & PERMISSION_CHANGE_LINKS) == 0)   // as YEngine, LSL_Api.cs:4868
             {
-                ScriptShoutError("llBreakLink: PERMISSION_CHANGE_LINKS not set");
-                ScriptSleep(1000);
+                Refuse("llBreakLink: PERMISSION_CHANGE_LINKS not set", SecondLifeErrors.NoBreakLinkPermission);
+                ChatSleep();
+                if (!Results.SecondLife) ScriptSleep(1000);
                 return;
             }
 
@@ -7034,7 +7156,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (item == null) return;
             if (!AutomaticLinkPermission && (item.PermsMask & PERMISSION_CHANGE_LINKS) == 0)
             {
-                ScriptShoutError("llBreakAllLinks: PERMISSION_CHANGE_LINKS not set");
+                Refuse("llBreakAllLinks: PERMISSION_CHANGE_LINKS not set", SecondLifeErrors.NoBreakLinkPermission);
+                ChatSleep();
                 return;
             }
             if (!AutomaticLinkPermission && item.PermsGranter != m_host.ParentGroup.OwnerID)
@@ -7102,6 +7225,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public LSLList llGetLinkPrimitiveParams(int linknumber, LSLList rules)
         {
             if (m_host == null) return new LSLList();
+            // Second Life answers for one link, never for a set of them
+            if (Results.SecondLife && linknumber < 0 && linknumber != LINK_THIS) return new LSLList();
             return GetPrimParams(GetLinkParts(linknumber), GetLinkSitters(linknumber), rules);
         }
 
@@ -7280,7 +7405,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             if (part == null) return;
             UUID textureID = KeyOrName(texture);
-            if (textureID == UUID.Zero) return;
+            if (textureID == UUID.Zero)
+            {
+                if (Results.SecondLife && !UUID.TryParse(texture, out _)) ShoutError(SecondLifeErrors.NoTexture(texture));
+                return;
+            }
 
             Primitive.TextureEntry tex = part.Shape.Textures ?? new Primitive.TextureEntry(UUID.Zero);
             int sides = part.GetNumberOfSides();
@@ -7706,13 +7835,17 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// would otherwise put its default in. The scene's setter rebuilds or drops the prim's physics actor, and
         /// the properties reply carries the new type to viewers.
         /// </summary>
-        private static void PrimSetPhysicsShapeType(SceneObjectPart part, int type)
+        private void PrimSetPhysicsShapeType(SceneObjectPart part, int type)
         {
             if (type != PRIM_PHYSICS_SHAPE_PRIM && type != PRIM_PHYSICS_SHAPE_NONE && type != PRIM_PHYSICS_SHAPE_CONVEX)
                 return;
             SceneObjectGroup group = part.ParentGroup;
             if (group == null || group.IsDeleted) return;
-            if (type == PRIM_PHYSICS_SHAPE_NONE && part == group.RootPart) return;
+            if (type == PRIM_PHYSICS_SHAPE_NONE && part == group.RootPart)
+            {
+                if (Results.SecondLife) ShoutError(SecondLifeErrors.RootShapeNone);
+                return;
+            }
             if (part.PhysicsShapeType == (byte)type) return;
             part.PhysicsShapeType = (byte)type;
             group.HasGroupChanged = true;
@@ -7885,6 +8018,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 if (length < 0)
                 {
                     ShoutError($"llSetPrimitiveParams error running rule #{rule}: unknown rule.");
+                    break;
+                }
+                if (Results.SecondLife && ScriptPrimRules.Problem("llSetPrimitiveParams", rule, data, idx, code) is string problem)
+                {
+                    ShoutError(problem);
                     break;
                 }
                 if (idx + length > data.Length) break;
@@ -8664,9 +8802,9 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     if (r + len > end) len = end - r;
                     if (Results.SecondLife && data[r] is int asked)
                     {
-                        if (ScriptResults.IsUnknownGetter(asked))
+                        if (ScriptPrimRules.GetterProblem(data, r, asked) is string problem)
                         {
-                            ShoutError(ScriptResults.UnknownGetterError(r));
+                            ShoutError(problem);
                             return result;
                         }
                         // Second Life leaves the click action out unless it is the last rule.
@@ -9494,6 +9632,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (m_host == null) return UUID.Zero.ToString();
             SceneObjectGroup group = m_host.ParentGroup;
             if (group == null) return UUID.Zero.ToString();
+            // A set of prims starts at link 1; only a prim alone is link 0
+            if (Results.SecondLife && linknumber == 0 && group.PrimCount > 1) return UUID.Zero.ToString();
             // Halcyon: the key when the link number selects exactly one prim or seated avatar.
             var prims = GetLinkParts(linknumber).Take(2).ToList();
             var sitters = GetLinkSitters(linknumber);
@@ -9529,6 +9669,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             if (m_host == null) return nullKey;
             SceneObjectGroup group = m_host.ParentGroup;
             if (group == null) return nullKey;
+            if (Results.SecondLife && linknumber == 0 && group.PrimCount > 1) return nullKey;
             if (linknumber > group.PrimCount)
             {
                 var sitters = GetLinkSitters(linknumber);
@@ -9929,7 +10070,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 ISoundModule sm = World?.RequestModuleInterface<ISoundModule>();
                 foreach (SceneObjectPart part in stop) sm?.StopSound(part);
             }
-            ShoutError($"Could not find sound '{sound}'");
+            Refuse($"Could not find sound '{sound}'", SecondLifeErrors.NoSound(sound));
         }
 
         public void llAdjustSoundVolume(float volume)
@@ -10216,10 +10357,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 return new Vector3(x, y, z);
             return Vector3.Zero;
         }
-        public void llMakeExplosion(int particles, float scale, float vel, float lifetime, float arc, string texture, Vector3 offset) => Deprecated("llMakeExplosion");   // Halcyon LSLSystemAPI.cs:3104
-        public void llMakeFountain(int particles, float scale, float vel, float lifetime, float arc, int bounce, string texture, Vector3 offset, float bounce_offset) => Deprecated("llMakeFountain");   // Halcyon LSLSystemAPI.cs:3110
-        public void llMakeSmoke(int particles, float scale, float vel, float lifetime, float arc, string texture, Vector3 offset) => Deprecated("llMakeSmoke");   // Halcyon LSLSystemAPI.cs:3116
-        public void llMakeFire(int particles, float scale, float vel, float lifetime, float arc, string texture, Vector3 offset) => Deprecated("llMakeFire");   // Halcyon LSLSystemAPI.cs:3122
+        public void llMakeExplosion(int particles, float scale, float vel, float lifetime, float arc, string texture, Vector3 offset) => OldParticles("llMakeExplosion");   // Halcyon LSLSystemAPI.cs:3104
+        public void llMakeFountain(int particles, float scale, float vel, float lifetime, float arc, int bounce, string texture, Vector3 offset, float bounce_offset) => OldParticles("llMakeFountain");   // Halcyon LSLSystemAPI.cs:3110
+        public void llMakeSmoke(int particles, float scale, float vel, float lifetime, float arc, string texture, Vector3 offset) => OldParticles("llMakeSmoke");   // Halcyon LSLSystemAPI.cs:3116
+        public void llMakeFire(int particles, float scale, float vel, float lifetime, float arc, string texture, Vector3 offset) => OldParticles("llMakeFire");   // Halcyon LSLSystemAPI.cs:3122
 
         // ── Terrain / environment ──────────────────────────────────────────────
 
@@ -10499,7 +10640,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID notecard = NotecardAssetIn(m_host, name);
             if (notecard == UUID.Zero)
             {
-                ShoutError("Notecard '" + name + "' could not be found.");
+                NoNotecard(name);
                 return new LSLList(new object[] { NotecardNak });
             }
             var rx = NotecardPattern("llFindNotecardTextSync", pattern);
@@ -10509,7 +10650,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 AssetBase asset = World.AssetService.Get(notecard.ToString());
                 if (asset == null || asset.Data == null || asset.Type != (sbyte)AssetType.Notecard)
                 {
-                    ShoutError("Notecard '" + name + "' could not be found.");
+                    NoNotecard(name);
                     return new LSLList(new object[] { NotecardNak });
                 }
                 var card = new PhloxNotecardCache.Card(HasEmbeddedItems(asset.Data) ? string.Empty : StripNotecardHeader(asset.Data));
@@ -10536,7 +10677,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             UUID notecard = NotecardAssetIn(m_host, name);
             if (notecard == UUID.Zero)
             {
-                ShoutError("Notecard '" + name + "' could not be found.");
+                NoNotecard(name);
                 return UUID.Zero.ToString();
             }
             UUID queryID = NewDataserverQuery();
@@ -11042,6 +11183,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         /// </summary>
         public void llEjectFromLand(string pest)
         {
+            // In Second Life a call for nobody costs no time
+            if (Results.SecondLife && !(UUID.TryParse(pest, out UUID agentID) && agentID.IsNotZero())) return;
             llTeleportAgentHome(pest);
         }
 
@@ -11068,7 +11211,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             ILandObject landObject = World.LandChannel.GetLandObject(
                 m_host.AbsolutePosition.X, m_host.AbsolutePosition.Y);
             // Halcyon asks for m_host.ObjectOwner here, which is the owner.
-            if (!HasParcelPowers(m_host.OwnerID, landObject, (ulong)GroupPowers.ChangeMedia)) return;
+            if (!HasParcelPowers(m_host.OwnerID, landObject, (ulong)GroupPowers.ChangeMedia))
+            {
+                if (Results.SecondLife) ScriptSleep(2000);
+                return;
+            }
 
             bool update = false;
             byte loop = 0;
@@ -11227,7 +11374,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             Vector3 pos = m_host.AbsolutePosition;
             ILandObject landObject = World.LandChannel.GetLandObject(pos.X, pos.Y);
             if (!HasParcelPowers(m_host.OwnerID, landObject, (ulong)GroupPowers.ChangeMedia))
+            {
+                if (Results.SecondLife) ScriptSleep(2000);
                 return new LSLList(list.ToArray());
+            }
             for (int i = 0; i < aList.Data.Length; i++)
             {
                 if (aList.Data[i] != null)
@@ -14148,7 +14298,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             OsslCheck(TlVeryHigh, "osGetNotecardLine");
             string[] lines = OsslNotecardLines(name);
-            if (lines == null) { ShoutError("Notecard '" + name + "' could not be found."); return "ERROR!"; }
+            if (lines == null) { NoNotecard(name); return "ERROR!"; }
             return line >= 0 && line < lines.Length ? lines[line] : "\n\n\n";
         }
 
@@ -14157,7 +14307,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             OsslCheck(TlVeryHigh, "osGetNotecard");
             string[] lines = OsslNotecardLines(name);
-            if (lines == null) { ShoutError("Notecard '" + name + "' could not be found."); return "ERROR!"; }
+            if (lines == null) { NoNotecard(name); return "ERROR!"; }
             var sb = new StringBuilder();
             foreach (string l in lines) sb.Append(l).Append('\n');
             return sb.ToString();
@@ -14168,7 +14318,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             OsslCheck(TlVeryHigh, "osGetNumberOfNotecardLines");
             string[] lines = OsslNotecardLines(name);
-            if (lines == null) { ShoutError("Notecard '" + name + "' could not be found."); return -1; }
+            if (lines == null) { NoNotecard(name); return -1; }
             return lines.Length;
         }
 
@@ -14787,7 +14937,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public int llSetLinkMedia(int link, int face, LSLList parms)
         {
-            ScriptSleep(1000);
+            if (!Results.SecondLife) ScriptSleep(1000);
             SceneObjectPart part = GetSingleLinkPart(link);
             if (part != null) return SetPrimMediaParams(part, face, parms);
             return 1003; // LSL_STATUS_NOT_FOUND
@@ -14799,7 +14949,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public LSLList llGetLinkMedia(int link, int face, LSLList parms)
         {
-            ScriptSleep(1000);
+            if (!Results.SecondLife) ScriptSleep(1000);
             SceneObjectPart part = GetSingleLinkPart(link);
             if (part != null) return GetPrimMediaParams(part, face, parms);
             return new LSLList();
@@ -14811,7 +14961,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public int llClearLinkMedia(int link, int face)
         {
-            ScriptSleep(1000);
+            if (!Results.SecondLife) ScriptSleep(1000);
             SceneObjectPart part = GetSingleLinkPart(link);
             if (part != null) return ClearPrimMedia(part, face);
             return 1003; // LSL_STATUS_NOT_FOUND
@@ -15416,7 +15566,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             try
             {
                 IXMLRPC xmlrpcMod = World?.RequestModuleInterface<IXMLRPC>();
-                if (xmlrpcMod == null || !xmlrpcMod.IsEnabled()) return;
+                if (xmlrpcMod == null || !xmlrpcMod.IsEnabled())
+                {
+                    if (Results.SecondLife) ScriptSleep(1000);
+                    return;
+                }
 
                 UUID channelID = UUID.Zero;
                 if (!WhileOurs(() =>
@@ -17336,7 +17490,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // (:2993, :4467-4473); SL: "it must be granted by the owner". Phlox's text, as before.
             if ((item.PermsMask & PERMISSION_DEBIT) == 0 || item.PermsGranter != item.OwnerID)
             {
-                ScriptShoutError("llGiveMoney: PERMISSION_DEBIT not granted.");
+                Refuse("llGiveMoney: PERMISSION_DEBIT not granted.", SecondLifeErrors.NoDebitPermission);
+                ChatSleep();
                 return 0;
             }
 
@@ -17529,6 +17684,18 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         }
         public void llLoadURL(string avatar_id, string message, string url)
         {
+            if (Results.SecondLife && (!Uri.TryCreate(url, UriKind.Absolute, out Uri address)
+                || (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps)))
+            {
+                ShoutError(SecondLifeErrors.LoadUrlScheme);
+                return;
+            }
+            if (Results.SecondLife && !(UUID.TryParse(avatar_id, out UUID reader) && World.GetScenePresence(reader) != null))
+            {
+                ShoutError(SecondLifeErrors.LoadUrlNobody);
+                ScriptSleep(100);
+                return;
+            }
             IDialogModule dm = World?.RequestModuleInterface<IDialogModule>();
             if (dm != null)
                 if (UUID.TryParse(avatar_id, out UUID avatar))
@@ -17601,6 +17768,16 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             }
 
             // The SL wiki gives RC_MAX_HITS a maximum of 256 (https://wiki.secondlife.com/wiki/LlCastRay).
+            if (Results.SecondLife && count > CastRayMaxHits)
+            {
+                ShoutError(SecondLifeErrors.RayHits);
+                return new LSLList();
+            }
+            if (Results.SecondLife && (rejectTypes & ScriptRays.EveryType) == ScriptRays.EveryType)
+            {
+                ShoutError(SecondLifeErrors.RayFilter);
+                return new LSLList();
+            }
             if (count > CastRayMaxHits) count = CastRayMaxHits;
             else if (count <= 0)
             {
@@ -17652,11 +17829,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
                 contactResults.Sort((a, b) => a.Depth.CompareTo(b.Depth));
                 int values = 0;
+                bool hitsItself = Results.SecondLife;   // there a ray from outside hits the script's own object too
 
                 foreach (ContactResult result in contactResults)
                 {
                     // Skip self
-                    if (result.ConsumerID == m_host.LocalId)
+                    if (result.ConsumerID == m_host.LocalId && !hitsItself)
                         continue;
 
                     UUID itemID = UUID.Zero;
@@ -17668,7 +17846,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                         if (part != null)
                         {
                             // Skip if part of same linkset
-                            if (part.ParentGroup == m_host.ParentGroup)
+                            if (part.ParentGroup == m_host.ParentGroup && !hitsItself)
                                 continue;
 
                             // Filter by physics type
@@ -19307,9 +19485,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             // SL (https://wiki.secondlife.com/wiki/LlSetRenderMaterial): a material in the prim's inventory or a
             // material key, NULL_KEY removing it; clears the face's overrides but its texture transforms; 0.2s delay.
-            if (RenderMaterialKeyOrName(materialId, "llSetRenderMaterial", out UUID material))
+            bool found = RenderMaterialKeyOrName(materialId, "llSetRenderMaterial", out UUID material);
+            if (found)
                 SetPartRenderMaterial(m_host, material, face);
-            ScriptSleep(200);
+            ScriptSleep(found || !Results.SecondLife ? 200 : 1200);   // a name that is not there costs a second more
         }
 
         public int llIsLinkGLTFMaterial(int link, int face)
@@ -19405,7 +19584,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 if (material != UUID.Zero || UUID.TryParse(name, out material))
                     return true;
             }
-            ShoutError($"{func}: material \"{name}\" not found");
+            Refuse($"{func}: material \"{name}\" not found", SecondLifeErrors.NoMaterial(name));
             return false;
         }
 
@@ -19819,7 +19998,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 		public void llNavigateTo(Vector3 pos, LSLList options)
 		{
 			UUID botID = GetCharacterBot();
-			if (botID == UUID.Zero) return;
+			if (botID == UUID.Zero)
+			{
+				if (Results.SecondLife) ShoutError(SecondLifeErrors.NoCharacter);
+				return;
+			}
 			IBotManager manager = GetBotManager();
 			if (manager == null) return;
 			var positions = new List<Vector3> { pos };
@@ -20669,6 +20852,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             agent = UUID.Zero;
             if (m_host == null || World == null) return ENV_INVALID_AGENT;
+            // Who is asked first there, and the Experience after
+            if (Results.SecondLife && !(UUID.TryParse(agentID, out UUID who) && World.TryGetScenePresence(who, out ScenePresence there) && !there.IsChildAgent))
+            {
+                ShoutError(SecondLifeErrors.NoAgent);
+                return ENV_INVALID_AGENT;
+            }
             if (GetScriptExperienceId() == UUID.Zero) return ENV_NOT_EXPERIENCE;
             if (!UUID.TryParse(agentID, out agent) || agent == UUID.Zero) return ENV_INVALID_AGENT;
             ScenePresence sp = World.GetScenePresence(agent);
@@ -20703,7 +20892,8 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 case XP_ERROR_KEY_NOT_FOUND: return "key doesn't exist";
                 case XP_ERROR_RETRY_UPDATE: return "retry update";
                 case XP_ERROR_MATURITY_EXCEEDED: return "experience content rating too high";
-                case XP_ERROR_NOT_PERMITTED_LAND: return "not allowed to run on this land";
+                case XP_ERROR_NOT_PERMITTED_LAND:
+                    return Results.Corrected ? "not allowed to run in current location" : "not allowed to run on this land";
                 case XP_ERROR_REQUEST_PERM_TIMEOUT: return "experience permissions request timed out";
                 default: return "unknown error id";
             }
@@ -20764,20 +20954,24 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         public int llSitOnLink(string agentID, int link)
         {
             // Experience-gated: force-sit agent on a specific link without dialog
+            // The numbers of https://wiki.secondlife.com/wiki/LlSitOnLink; before, Phlox answered with others of its own
+            bool corrected = Results.Corrected;
             if (m_host == null || World == null) return -1;
 
+            if (corrected && GetScriptExperienceId() == UUID.Zero) return SIT_NOT_EXPERIENCE;
+
             UUID targetAgent;
-            if (!UUID.TryParse(agentID, out targetAgent)) return -1;
+            if (!UUID.TryParse(agentID, out targetAgent)) return corrected ? SIT_INVALID_AGENT : -1;
 
             // Check experience permission
             if (!HasExperiencePermission(targetAgent))
-                return -3; // XP_ERROR_NOT_EXPERIENCE
+                return corrected ? SIT_NO_EXPERIENCE_PERMISSION : -3;
 
             ScenePresence sp = World.GetScenePresence(targetAgent);
-            if (sp == null || sp.IsChildAgent) return -1;
+            if (sp == null || sp.IsChildAgent) return corrected ? SIT_INVALID_AGENT : -1;
 
             // Already sitting?
-            if (sp.ParentID != 0) return -2; // already seated
+            if (sp.ParentID != 0) return corrected ? SIT_NO_ACCESS : -2; // already seated
 
             // Find the target link part
             SceneObjectPart sitPart = null;
@@ -20794,10 +20988,10 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                 }
             }
 
-            if (sitPart == null) return -1;
+            if (sitPart == null) return corrected ? SIT_INVALID_LINK : -1;
 
             // Check if sit target is already occupied
-            if (sitPart.SitTargetAvatar != UUID.Zero) return -2;
+            if (sitPart.SitTargetAvatar != UUID.Zero) return corrected ? SIT_NO_SIT_TARGET : -2;
 
             // Use the proper two-step sit path:
             // 1. HandleAgentRequestSit sets m_requestedSitTargetID and sends viewer response
@@ -20810,12 +21004,12 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
 
                 m_log.LogInformation("[PhloxAPI]: llSitOnLink: sat {0} on link {1} ({2})",
                     targetAgent, link, sitPart.Name);
-                return 0;
+                return corrected ? 1 : 0;
             }
             catch (Exception ex)
             {
                 m_log.LogWarning("[PhloxAPI]: llSitOnLink failed: {0}", ex.Message);
-                return -1;
+                return corrected ? SIT_INVALID_OBJECT : -1;
             }
         }
 
@@ -20860,7 +21054,7 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // An unknown rule, a rule short of values or a value of the wrong type is an error and rezzes nothing,
             // as YEngine does.
             object[] data = paramList.Data;
-            int i = 0;
+            int i = 0, number = 0;
             while (i < data.Length)
             {
                 if (data[i] is not int rule)
@@ -20869,10 +21063,11 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
                     return String.Empty;
                 }
                 int count = RezRuleValueCount(rule);
+                number++;
                 if (count < 0)
                 {
-                    ShoutError($"llRezObjectWithParams: Unknown parameter {rule} at {i}");
-                    return String.Empty;
+                    Refuse($"llRezObjectWithParams: Unknown parameter {rule} at {i}", SecondLifeErrors.RezRule(number, rule));
+                    return Results.SecondLife ? UUID.Zero.ToString() : String.Empty;
                 }
                 if (i + count >= data.Length)
                 {
@@ -21325,12 +21520,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
         {
             // SL (https://wiki.secondlife.com/wiki/LlSetLinkRenderMaterial): llSetRenderMaterial on the link's prims,
             // with the same 0.2s delay.
-            if (RenderMaterialKeyOrName(materialId, "llSetLinkRenderMaterial", out UUID material))
+            bool found = RenderMaterialKeyOrName(materialId, "llSetLinkRenderMaterial", out UUID material);
+            if (found)
             {
                 foreach (SceneObjectPart part in GetLinkParts(link))
                     SetPartRenderMaterial(part, material, face);
             }
-            ScriptSleep(200);
+            ScriptSleep(found || !Results.SecondLife ? 200 : 1200);
         }
 
         // ── 658: llXorBase64 ──

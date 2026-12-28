@@ -400,14 +400,6 @@ public static class ScriptResults
     /// <summary>The bits of a changed event that Second Life's scripts know: CHANGED_POSITION and the like are OpenSimulator's.</summary>
     public static uint SecondLifeChanges(uint change) => change & ~(uint)(Changed.ANIMATION | Changed.POSITION | Changed.WEATHER);
 
-    /// <summary>
-    /// Second Life's main grid does not know these two in a getter, whatever its wiki says: it says so to the script and reads
-    /// no further.
-    /// </summary>
-    public static bool IsUnknownGetter(int rule) => rule is ScriptBase.ScriptBaseClass.PRIM_CAST_SHADOWS or ScriptBase.ScriptBaseClass.PRIM_PROJECTOR;
-
-    public static string UnknownGetterError(int index) => $"llGetPrimitiveParams error: Param {index} error, unknown parameter";
-
     /// <summary>PRIM_MEDIA_WIDTH_PIXELS and _HEIGHT_PIXELS: more than this is an error in Second Life.</summary>
     public const int MaxMediaPixels = 2048;
 

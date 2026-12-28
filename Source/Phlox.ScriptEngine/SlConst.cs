@@ -381,6 +381,13 @@ namespace Phlox.ScriptEngine
         public const int SIT_FLAG_NO_DAMAGE = 32;
         public const int SIT_FLAG_SCRIPTED_ONLY = 4;
         public const int SIT_FLAG_SIT_TARGET = 1;
+        public const int SIT_INVALID_AGENT = -4;
+        public const int SIT_INVALID_LINK = -5;
+        public const int SIT_INVALID_OBJECT = -7;
+        public const int SIT_NO_ACCESS = -6;
+        public const int SIT_NO_EXPERIENCE_PERMISSION = -2;
+        public const int SIT_NO_SIT_TARGET = -3;
+        public const int SIT_NOT_EXPERIENCE = -1;
 
         // ── SKY_* ─────────────────────────────────────────────────────────
         public const int SKY_AMBIENT = 0;

@@ -325,13 +325,13 @@ public class PositionRotationForceTests
     }
 
     [Fact]
-    public void SetForceOnAnUnattachedNonPhysicalObjectDoesNothing()
+    public void SetForceOnAnUnattachedNonPhysicalObjectIsKept()
     {
         using var h = new SchedulerHarness();
         var prim = new Recorder();
         h.Prim.PhysActor = prim;
         Api(h, h.Prim).llSetForce(new Vector3(4, 0, 0), 0);
-        Assert.Equal(Vector3.Zero, prim.SetForce);
+        Assert.Equal(new Vector3(4, 0, 0), h.Prim.GetForce());
     }
 
     // ---- llMoveToTarget ----
