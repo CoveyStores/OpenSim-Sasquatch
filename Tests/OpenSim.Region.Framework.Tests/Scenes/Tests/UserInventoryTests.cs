@@ -127,6 +127,41 @@ namespace OpenSim.Region.Framework.Tests
             Assert.Equal(2, reretrievedFolders.Count);
         }
 
+        /// <summary>A given folder keeps its picture, and so do the folders inside it, as given items do.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void GiveInventoryFolder_FolderHasThumbnail_RecipientGetsIt(bool withIdList)
+        {
+            TestHelpers.InMethod();
+
+            Scene scene = new SceneHelpers().SetupScene();
+            UserAccount giver = UserAccountHelpers.CreateUserWithInventory(scene, TestHelpers.ParseTail(1001));
+            UserAccount recipient = UserAccountHelpers.CreateUserWithInventory(scene, TestHelpers.ParseTail(1002));
+            InventoryFolderBase outer
+                = UserInventoryHelpers.CreateInventoryFolder(scene.InventoryService, giver.PrincipalID, "outer", false);
+            InventoryFolderBase inner
+                = UserInventoryHelpers.CreateInventoryFolder(scene.InventoryService, giver.PrincipalID, "outer/inner", true);
+            outer.ThumbnailID = TestHelpers.ParseTail(2001);
+            outer.IsFavorite = true;
+            inner.ThumbnailID = TestHelpers.ParseTail(2002);
+            Assert.True(scene.InventoryService.UpdateFolder(outer));
+            Assert.True(scene.InventoryService.UpdateFolder(inner));
+
+            InventoryFolderBase given = withIdList
+                ? scene.GiveInventoryFolder(null, recipient.PrincipalID, giver.PrincipalID, outer.ID, UUID.Zero,
+                    new Dictionary<UUID, AssetType> { [outer.ID] = AssetType.Folder })
+                : scene.GiveInventoryFolder(null, recipient.PrincipalID, giver.PrincipalID, outer.ID, UUID.Zero);
+
+            InventoryFolderBase stored = scene.InventoryService.GetFolder(recipient.PrincipalID, given.ID);
+            InventoryFolderBase storedInner
+                = Assert.Single(scene.InventoryService.GetFolderContent(recipient.PrincipalID, given.ID).Folders);
+            Assert.Equal(outer.ThumbnailID, stored.ThumbnailID);
+            Assert.Equal(inner.ThumbnailID, storedInner.ThumbnailID);
+            // The giver's favorite is the giver's own mark; an item given does not carry it either.
+            Assert.NotEqual(true, stored.IsFavorite);
+        }
+
         // Work in Progress test. All Assertions pertaining permissions are commented for now.
         [Fact]
         public void TestGiveInventoryItemFullPerms()
