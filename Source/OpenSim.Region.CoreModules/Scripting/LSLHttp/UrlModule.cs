@@ -37,6 +37,7 @@ using OpenSim.Framework.Servers;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using OpenSim.Region.CoreModules.Scripting.HttpRequest;
 
 using Microsoft.Extensions.Logging;
 
@@ -169,6 +170,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
         SecondLifeHttpIn = llFunctionsConfig?.GetBoolean("SecondLifeHttpIn", false) ?? false;
         GoneScriptUrlNotFound = llFunctionsConfig?.GetBoolean("GoneScriptUrlNotFound", true) ?? true;
+        SecondLifeLimits = SecondLifeHttpLimitSettings.FromConfig(config);
     }
 
     /// <summary>
@@ -205,6 +207,12 @@ public class UrlModule : ISharedRegionModule, IUrlModule
 
     /// <summary>How long a request to a script's URL waits for llHTTPResponse, in milliseconds.</summary>
     public int ResponseTimeoutMs { get; set; } = 25000;
+
+    /// <summary>
+    /// [ScriptsHttpRequestModule] SecondLifeLimits: when on, an incoming request's body is cut to IncomingBodyBytes and a
+    /// URL with IncomingWaiting requests already waiting for the script answers 503, as Second Life does. Null when off.
+    /// </summary>
+    public SecondLifeHttpLimitSettings SecondLifeLimits { get; set; }
 
     public void PostInitialise()
     {
@@ -316,7 +324,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             //    "[URL MODULE]: Set up incoming request url {0} for {1} in {2} {3}",
             //     uri, itemID, host.Name, host.LocalId);
 
-            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", url + "/"});
+            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", SecondLifeHttpIn ? url : url + "/"});
         }
 
         return urlcode;
@@ -383,7 +391,7 @@ public class UrlModule : ISharedRegionModule, IUrlModule
             //    "[URL MODULE]: Set up incoming secure request url {0} for {1} in {2} {3}",
             //     uri, itemID, host.Name, host.LocalId);
             // keep ending / because legacy
-            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", url + "/"});
+            engine.PostScriptEvent(itemID, "http_request", new Object[] { urlcode.ToString(), "URL_REQUEST_GRANTED", SecondLifeHttpIn ? url : url + "/"});
         }
 
         return urlcode;
@@ -471,8 +479,19 @@ public class UrlModule : ISharedRegionModule, IUrlModule
         }
     }
 
+    /// <summary>
+    /// With SecondLifeHttpIn a script sees the headers Second Life showed it, and only by their own spelling. It gave
+    /// "" for the request's others, such as content-type, accept, host and the sender's own.
+    /// </summary>
+    private bool IsShownToScripts(string header) => !SecondLifeHttpIn ||
+        header is "user-agent" or "x-remote-ip" or "x-path-info" or "x-query-string" or "x-script-url" ||
+        header.StartsWith("x-secondlife-", StringComparison.Ordinal);
+
     public string GetHttpHeader(UUID requestId, string header)
     {
+        if (!IsShownToScripts(header))
+            return string.Empty;
+
         lock (m_RequestMap)
         {
             if (m_RequestMap.TryGetValue(requestId, out UrlData urlData) && urlData != null)
@@ -814,6 +833,13 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                         return errorResponse(request, (int)HttpStatusCode.NotFound);
                 }
 
+                if (SecondLifeHttpIn && request.HttpMethod == "HEAD")
+                {
+                    // Second Life's simulator refuses it, and the script does not hear of it.
+                    request.InputStream.Dispose();
+                    return errorResponse(request, (int)HttpStatusCode.BadRequest);
+                }
+
                 //for llGetHttpHeader support we need to store original URI here
                 //to make x-path-info / x-query-string / x-script-url / x-remote-ip headers
                 //as per http://wiki.secondlife.com/wiki/LlGetHTTPHeader
@@ -851,6 +877,13 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                 //requestData.ev = new ManualResetEvent(false);
                 lock (url.requests)
                 {
+                    // Second Life: "a cap of 64 in flight requests per script"; over it the simulator answers 503.
+                    // Counted per URL here, which is the same for the usual script with one URL.
+                    if (SecondLifeLimits is not null && url.requests.Count >= SecondLifeLimits.IncomingWaiting)
+                    {
+                        request.InputStream.Dispose();
+                        return errorResponse(request, (int)HttpStatusCode.ServiceUnavailable);
+                    }
                     url.requests.Add(requestID, requestData);
                 }
                 lock (m_RequestMap)
@@ -862,8 +895,13 @@ public class UrlModule : ISharedRegionModule, IUrlModule
                 string requestBody;
                 if (request.InputStream.Length > 0)
                 {
-                    using (StreamReader reader = new(request.InputStream, Encoding.UTF8))
-                        requestBody = reader.ReadToEnd();
+                    if (SecondLifeLimits is not null)
+                        requestBody = IncomingBody.Read(request.InputStream, SecondLifeLimits.IncomingBodyBytes);
+                    else
+                    {
+                        using (StreamReader reader = new(request.InputStream, Encoding.UTF8))
+                            requestBody = reader.ReadToEnd();
+                    }
                 }
                 else
                     requestBody = string.Empty;

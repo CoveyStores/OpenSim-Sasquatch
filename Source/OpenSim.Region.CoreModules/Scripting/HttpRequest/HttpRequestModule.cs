@@ -28,6 +28,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using Nini.Config;
 using OpenMetaverse;
@@ -84,6 +85,12 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     private readonly ConcurrentDictionary<uint, ThrottleData> m_RequestsThrottle = new();
     private readonly ConcurrentDictionary<UUID, ThrottleData> m_OwnerRequestsThrottle = new();
 
+    // [ScriptsHttpRequestModule] SecondLifeLimits: null (off, the default) keeps the throttle above; otherwise this
+    // region counts requests as Second Life does, per object and per owner, with a per-script error stop.
+    private static SecondLifeHttpLimitSettings m_slSettings;
+    private SecondLifeHttpLimits m_slLimits;
+    private Scene m_scene;
+
     public HttpRequestModule()
     {
     }
@@ -103,9 +110,19 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     /// </summary>
     public bool FailedBodyIsError { get; set; } = true;
 
+    /// <summary>
+    /// [LL-Functions] SecondLifeHttpOut, off by default: requests are refused, sent and answered as Second Life was seen to do
+    /// it (27 December 2026).
+    /// </summary>
+    public bool SecondLifeHttpOut { get; set; }
+
+    // The clients are shared by the simulator's regions, and so is this.
+    private static bool s_secondLifeHttpOut;
+
     public void Initialise(IConfigSource config)
     {
         IConfig llFunctions = config.Configs["LL-Functions"];
+        SecondLifeHttpOut = llFunctions?.GetBoolean("SecondLifeHttpOut", false) ?? false;
         AcceptAndUserAgent = llFunctions?.GetBoolean("HttpAcceptAndUserAgent", true) ?? true;
         FailedBodyIsError = llFunctions?.GetBoolean("HttpFailedBodyIsError", true) ?? true;
 
@@ -133,11 +150,17 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
 
                 m_HttpBodyMaxLenMAX = config.Configs["Network"].GetInt("HttpBodyMaxLenMAX", m_HttpBodyMaxLenMAX);
 
+                m_slSettings = SecondLifeHttpLimitSettings.FromConfig(config);
+                if (m_slSettings is not null)
+                    m_log.LogInformation("[{0}]: Second Life HTTP limits on: {1} requests per object and {2} per owner in {3} s",
+                        m_name, m_slSettings.ObjectRequests, m_slSettings.OwnerRequests, m_slSettings.WindowSeconds);
+
                 m_outboundUrlFilter = new OutboundUrlFilter("Script HTTP request module", config);
 
                 int maxThreads = 8;
                 IConfig httpConfig = config.Configs["ScriptsHttpRequestModule"];
-                int httpTimeout = 30000;
+                int httpTimeout = SecondLifeHttpOut ? 60000 : 30000;
+                s_secondLifeHttpOut = SecondLifeHttpOut;
                 if (httpConfig is not null)
                 {
                     maxThreads = httpConfig.GetInt("MaxPoolThreads", maxThreads);
@@ -210,7 +233,8 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                     shh.SslOptions.CertificateRevocationCheckMode = X509RevocationMode.NoCheck;
                     shh.SslOptions.RemoteCertificateValidationCallback = (message, cert, chain, errors) =>
                     {
-                        errors &= ~SslPolicyErrors.RemoteCertificateChainErrors;
+                        if (!s_secondLifeHttpOut)
+                            errors &= ~SslPolicyErrors.RemoteCertificateChainErrors;
                         return errors == SslPolicyErrors.None;
                     };
                     if (proxy is null)
@@ -240,6 +264,9 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
 
     public void AddRegion(Scene scene)
     {
+        m_scene = scene;
+        if (m_slSettings is not null)
+            m_slLimits = new SecondLifeHttpLimits(m_slSettings, TimeProvider.System);
         scene.RegisterModuleInterface<IHttpRequestModule>(this);
         Interlocked.Increment(ref m_numberScenes);
     }
@@ -301,8 +328,29 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
         return verify ? VeriFyCertClient : VeriFyNoCertClient;
     }
 
+    public bool CheckThrottle(uint localID, UUID ownerID, UUID itemID)
+    {
+        if (m_slLimits is null)
+            return CheckThrottle(localID, ownerID);
+        if (m_slLimits.ScriptStopped(itemID))
+            return false;
+        return m_slLimits.TryStartRequest(ThrottleObject(localID), ownerID);
+    }
+
+    // Second Life counts per object: the whole linkset, and all of one group's objects together.
+    private UUID ThrottleObject(uint localID)
+    {
+        SceneObjectGroup group = m_scene?.GetSceneObjectPart(localID)?.ParentGroup;
+        if (group is null)
+            return UUID.Zero;
+        return group.OwnerID.Equals(group.GroupID) && !group.GroupID.IsZero() ? group.GroupID : group.UUID;
+    }
+
     public bool CheckThrottle(uint localID, UUID ownerID)
     {
+        if (m_slLimits is not null)
+            return m_slLimits.TryStartRequest(ThrottleObject(localID), ownerID);
+
         double now = Util.GetTimeStamp();
         bool ret;
 
@@ -405,8 +453,8 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
                         {
                             if(len > m_HttpBodyMaxLenMAX)
                                 len = m_HttpBodyMaxLenMAX;
-                            else if(len < 64) //???
-                                len = 64;
+                            else if (len < 64) //???
+                                len = SecondLifeHttpOut ? Math.Max(len, 1) : 64;
                             htc.HttpBodyMaxLen = len;
                         }
                         break;
@@ -485,6 +533,17 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
         return reqID;
     }
 
+    public UUID AnswerRefusedRequest(uint localID, UUID itemID, int status, string body)
+    {
+        UUID reqID = UUID.Random();
+        // Not counted among the script's error answers: nothing was sent.
+        m_CompletedRequests.Enqueue(new HttpRequestClass
+        {
+            RequestModule = this, LocalID = localID, ItemID = itemID, ReqID = reqID, Status = status, ResponseBody = body
+        });
+        return reqID;
+    }
+
     /// <summary>
     /// Would a caller to this module be allowed to make a request to the given URL?
     /// </summary>
@@ -497,9 +556,23 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     /// <summary>
     /// The connect step of the shared clients: only to an address the current filter allows.
     /// </summary>
-    private static ValueTask<Stream> ConnectToAllowedAddress(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    private static async ValueTask<Stream> ConnectToAllowedAddress(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
-        return m_outboundUrlFilter.ConnectToAllowedAddress(context, cancellationToken);
+        if (!s_secondLifeHttpOut)
+            return await m_outboundUrlFilter.ConnectToAllowedAddress(context, cancellationToken);
+
+        // Second Life gives up on a server that does not take the connection well before its 60 s for an answer. It took about
+        // 40 s over two of them, one after the other; how long each had is not known.
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            return await m_outboundUrlFilter.ConnectToAllowedAddress(context, limit.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new SocketException((int)SocketError.TimedOut);
+        }
     }
 
     public void StopHttpRequest(uint localID, UUID m_itemID)
@@ -535,6 +608,7 @@ public class HttpRequestModule : INonSharedRegionModule, IHttpRequestModule
     */
     public void GotCompletedRequest(HttpRequestClass req)
     {
+        m_slLimits?.RecordAnswer(req.ItemID, req.Status);
         lock (m_mainLock)
         {
             m_pendingRequests.Remove(req.ReqID);
@@ -658,10 +732,66 @@ public class HttpRequestClass : IHttpServiceRequest
     }
 
     private bool IsRedirect =>
-        Status == (int)HttpStatusCode.MovedPermanently ||
+        !m_redirectIsAnswer &&
+        (Status == (int)HttpStatusCode.MovedPermanently ||
         Status == (int)HttpStatusCode.Found ||
         Status == (int)HttpStatusCode.SeeOther ||
-        Status == (int)HttpStatusCode.TemporaryRedirect;
+        Status == (int)HttpStatusCode.TemporaryRedirect);
+
+    // Second Life gives a redirect that names no place to go to the script, and any that answers something other than a GET
+    // (https://wiki.secondlife.com/wiki/LlHTTPRequest).
+    private bool m_redirectIsAnswer;
+
+    // What Second Life's proxy answers for an http address whose host has no DNS entry, and for one that nothing listens at.
+    private static readonly string s_unknownHostPage = SecondLifeHttpRequest.ProxyPage("Unknown Host",
+        "Unable to locate the server requested ---\nthe server does not have a DNS entry.  Perhaps there is a misspelling\n" +
+        "in the server name, or the server no longer exists.  Double-check the\nname and try again.");
+    private static readonly string s_couldNotConnectPage = SecondLifeHttpRequest.ProxyPage("Could Not Connect",
+        "Could not connect to the requested server host.");
+
+    private static bool IsUnknownHost(Exception e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain })
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsRefusedConnection(Exception e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.HostUnreachable or
+                    SocketError.NetworkUnreachable or SocketError.TimedOut })
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>No server answered.</summary>
+    private void NothingAnswered(HttpRequestException e)
+    {
+        Status = e.StatusCode is null ? 499 : (int)e.StatusCode;
+        ResponseBody = OutboundUrlFilterRefusedException.Unwrap(e).Message;
+        if (!RequestModule.SecondLifeHttpOut || OutboundUrlFilterRefusedException.Unwrap(e) is OutboundUrlFilterRefusedException)
+            return;
+
+        bool http = Url.StartsWith("http:", StringComparison.OrdinalIgnoreCase);
+        if (http && IsUnknownHost(e))
+        {
+            Status = (int)HttpStatusCode.BadGateway;
+            ResponseBody = s_unknownHostPage;
+        }
+        else if (http && IsRefusedConnection(e))
+        {
+            Status = (int)HttpStatusCode.BadGateway;
+            ResponseBody = s_couldNotConnectPage;
+        }
+        else if (!http)
+            ResponseBody = string.Empty;
+    }
 
     /// <summary>
     /// Is the response's Content-Type one the script named with HTTP_ACCEPT? "type/*" names every subtype. Parameters
@@ -669,12 +799,18 @@ public class HttpRequestClass : IHttpServiceRequest
     /// </summary>
     private bool IsAcceptedType(HttpResponseMessage response)
     {
-        if (HttpAccept.Count == 0)
+        bool secondLife = RequestModule.SecondLifeHttpOut;
+        if (HttpAccept.Count == 0 && !secondLife)
             return true;
 
         string type = response.Content?.Headers.ContentType?.MediaType;
         if (type is null)
             return true;    // no Content-Type: SL treats the body as text
+
+        if (secondLife && !SecondLifeHttpRequest.IsScriptType(type))
+            return false;
+        if (HttpAccept.Count == 0)
+            return true;
 
         foreach (string accept in HttpAccept)
         {
@@ -699,7 +835,8 @@ public class HttpRequestClass : IHttpServiceRequest
             request = new (new HttpMethod(HttpMethod), Url);
 
             int datalen;
-            if (!string.IsNullOrEmpty(OutboundBody))
+            bool isGet = HttpMethod == "GET";
+            if (!string.IsNullOrEmpty(OutboundBody) && !(isGet && RequestModule.SecondLifeHttpOut))
             {
                 byte[] data = Util.UTF8.GetBytes(OutboundBody);
                 datalen = data.Length;
@@ -749,11 +886,14 @@ public class HttpRequestClass : IHttpServiceRequest
             if (Removed)
                 return;
 
+            m_redirectIsAnswer = RequestModule.SecondLifeHttpOut && (!isGet || responseMessage.Headers.Location is null);
             Status = (int)responseMessage.StatusCode;
             if (!IsRedirect && !IsAcceptedType(responseMessage))
             {
                 Status = (int)HttpStatusCode.UnsupportedMediaType;
                 ResponseBody = "Unsupported or unknown Content-Type.";
+                if (RequestModule.SecondLifeHttpOut && responseMessage.Content?.Headers.ContentLength > HttpBodyMaxLen)
+                    BodyTruncatedAt = HttpBodyMaxLen;
             }
             else if (responseMessage.Content is not null)
             {
@@ -795,8 +935,7 @@ public class HttpRequestClass : IHttpServiceRequest
         }
         catch (HttpRequestException e)
         {              
-            Status = e.StatusCode is null ? 499 : (int)e.StatusCode;
-            ResponseBody = OutboundUrlFilterRefusedException.Unwrap(e).Message;
+            NothingAnswered(e);
         }
         //catch (Exception e)
         catch

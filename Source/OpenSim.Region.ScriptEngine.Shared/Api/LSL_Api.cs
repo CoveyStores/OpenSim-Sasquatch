@@ -15197,11 +15197,24 @@ public void llDetachFromAvatar()
         if(httpScriptMod == null)
             return string.Empty;
 
-        if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID))
+        SecondLifeHttpRequest secondLife = httpScriptMod.SecondLifeHttpOut
+            ? SecondLifeHttpRequest.Read(url, Array.ConvertAll(parameters.Data, o => o.ToString()),
+                i => parameters.Data[i] is LSL_Integer or int) : null;
+
+        if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID, m_item.ItemID))
         {
+            if (secondLife is { ExtendedError: true })
+                return RefusedHttpRequest(httpScriptMod, SecondLifeHttpRequest.Throttled);
             if (HttpVerboseThrottle(parameters))
                 ReportError("llHTTPRequest", "request throttled: too many HTTP requests from this object or owner.");
             return ScriptBaseClass.NULL_KEY;
+        }
+
+        if (secondLife?.Refused is { } refused)
+        {
+            if (refused.Message is not null)
+                ReportError(refused.Message);
+            return secondLife.AnswersRefusal ? RefusedHttpRequest(httpScriptMod, refused) : ScriptBaseClass.NULL_KEY;
         }
 
         if(!Uri.TryCreate(url, UriKind.Absolute, out Uri m_checkuri))
@@ -15222,12 +15235,12 @@ public void llDetachFromAvatar()
             return string.Empty;
         }
 
-        Dictionary<string, string> httpHeaders = new();
-        List<string> param = new();
+        Dictionary<string, string> httpHeaders = secondLife?.Headers ?? new();
+        List<string> param = secondLife?.Parameters ?? new();
         int nCustomHeaders = 0;
         int flag;
 
-        for (int i = 0; i < parameters.Data.Length; i += 2)
+        for (int i = 0; secondLife is null && i < parameters.Data.Length; i += 2)
         {
             object di = parameters.Data[i];
             if(di is LSL_Integer li )
@@ -15240,6 +15253,12 @@ public void llDetachFromAvatar()
             {
                 Error("llHTTPRequest", "Parameter " + i.ToString() + " is an invalid flag");
                 ScriptSleep(200);
+                return string.Empty;
+            }
+
+            if (i + 1 >= parameters.Data.Length)
+            {
+                Error("llHTTPRequest", "Parameter " + i.ToString() + " has no value");
                 return string.Empty;
             }
 
@@ -15416,6 +15435,10 @@ public void llDetachFromAvatar()
         UUID reqID = httpScriptMod.StartHttpRequest(m_host.LocalId, m_item.ItemID, url, param, httpHeaders, body);
         return reqID.IsZero() ? string.Empty : reqID.ToString();
     }
+
+    /// <summary>HTTP_EXTENDED_ERROR: the script hears why its request was refused in an http_response.</summary>
+    private LSL_Key RefusedHttpRequest(IHttpRequestModule module, SecondLifeHttpRequest.Refusal why) =>
+        module.AnswerRefusedRequest(m_host.LocalId, m_item.ItemID, why.Status, why.Body).ToString();
 
     public void llHTTPResponse(LSL_Key id, int status, string body)
     {
@@ -16179,9 +16202,10 @@ public void llDetachFromAvatar()
     }
 
     /// <summary>Error without its pause, for a call the script is expected to make again.</summary>
-    private void ReportError(string command, string message)
+    private void ReportError(string command, string message) => ReportError(command + ": " + message);
+
+    private void ReportError(string text)
     {
-        string text = command + ": " + message;
         if (text.Length > 1023)
             text = text[..1023];
 

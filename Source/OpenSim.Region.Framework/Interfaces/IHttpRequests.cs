@@ -174,6 +174,13 @@ public interface IHttpRequestModule
     IHttpServiceRequest GetNextCompletedRequest();
     void RemoveCompletedRequest(UUID id);
     bool CheckThrottle(uint localID, UUID onerID);
+
+    /// <summary>
+    /// CheckThrottle for one script, which also refuses a script that is stopped for its error answers when the
+    /// region keeps Second Life's limits ([ScriptsHttpRequestModule] SecondLifeLimits). A module without per-script
+    /// limits answers as CheckThrottle.
+    /// </summary>
+    bool CheckThrottle(uint localID, UUID ownerID, UUID itemID) => CheckThrottle(localID, ownerID);
     bool CheckAllowed(Uri url);
 
     /// <summary>
@@ -181,4 +188,15 @@ public interface IHttpRequestModule
     /// leaves their values unchecked and the request goes out as if they were not given.
     /// </summary>
     bool AcceptAndUserAgent => true;
+
+    /// <summary>
+    /// [LL-Functions] SecondLifeHttpOut: a script engine reads llHTTPRequest's options with <see cref="SecondLifeHttpRequest"/>.
+    /// </summary>
+    bool SecondLifeHttpOut => false;
+
+    /// <summary>
+    /// Gives a request that is not made an http_response with this status and body, as HTTP_EXTENDED_ERROR asks for.
+    /// </summary>
+    /// <returns>The key the http_response will have.</returns>
+    UUID AnswerRefusedRequest(uint localID, UUID itemID, int status, string body) => UUID.Zero;
 }

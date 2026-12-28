@@ -14821,14 +14821,28 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             bool backPressure = m_ScriptEngine?.HttpInFlightThrottle ?? false;
             if (backPressure) HttpQueuePressureSleep();
 
-            if (!httpMod.CheckThrottle(m_localID, m_host.OwnerID))
+            SecondLifeHttpRequest secondLife = httpMod.SecondLifeHttpOut
+                ? SecondLifeHttpRequest.Read(url, Enumerable.Range(0, parameters.Length).Select(parameters.GetLSLStringItem).ToArray(),
+                    i => parameters.Data[i] is int)
+                : null;
+
+            if (!httpMod.CheckThrottle(m_localID, m_host.OwnerID, m_itemID))
             {
+                if (secondLife is { ExtendedError: true })
+                    return RefusedHttpRequest(httpMod, SecondLifeHttpRequest.Throttled);
                 // SL: HTTP_VERBOSE_THROTTLE "If TRUE, shout error messages to DEBUG_CHANNEL if the outgoing request
                 // rate exceeds the server limit", TRUE unless the script sets it.
                 if (VerboseThrottle(parameters))
                     ShoutError("llHTTPRequest: request throttled: too many HTTP requests from this object or owner.");
                 if (backPressure) ScriptSleep(HTTP_CAPPED_DELAY);
                 return UUID.Zero.ToString();
+            }
+
+            if (secondLife?.Refused is { } refused)
+            {
+                if (refused.Message != null)
+                    ShoutError(refused.Message);
+                return secondLife.AnswersRefusal ? RefusedHttpRequest(httpMod, refused) : UUID.Zero.ToString();
             }
 
             // The operator's outbound filter, where and as YEngine applies it (after the throttle, before the
@@ -14842,6 +14856,13 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             var headers    = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var data       = parameters.Data;
             int customHeaders = 0;
+
+            if (secondLife is not null)
+            {
+                paramList = secondLife.Parameters;
+                headers = secondLife.Headers;
+                data = [];
+            }
 
             for (int i = 0; i < data.Length; i += 2)
             {
@@ -14942,20 +14963,30 @@ public void llRezObject(string inventory, Vector3 pos, Vector3 vel, Quaternion r
             // The simulator's own values, set last so they always win over anything the script sent
             AddSimulatorHeaders(headers);
 
-            // Recorded against this script, so a reset or removal can end it and a late response is dropped
-            var httpPlugin = m_ScriptEngine.AsyncCommands?.HttpRequestPlugin;
-            UUID objectID = m_host.ParentGroup?.UUID ?? m_host.UUID;
-            bool capped = false;
-            UUID reqID = UUID.Zero;
-            WhileOurs(() => reqID = httpPlugin != null
-                ? httpPlugin.Start(m_itemID, objectID, () => httpMod.StartHttpRequest(m_localID, m_itemID, url, paramList, headers, body), out capped)
-                : httpMod.StartHttpRequest(m_localID, m_itemID, url, paramList, headers, body));
+            UUID reqID = StartTracked(() => httpMod.StartHttpRequest(m_localID, m_itemID, url, paramList, headers, body), out bool capped);
             // Halcyon's in-flight caps refuse with NULL_KEY and no error; its llHTTPRequest sleeps ERROR_DELAY, 80 ms,
             // after any request that returns NULL_KEY (LSLSystemAPI.cs:13762, 13855-13856). HttpInFlightThrottle = false:
             // never capped, no sleep.
             if (backPressure && (capped || reqID == UUID.Zero)) ScriptSleep(HTTP_CAPPED_DELAY);
             return reqID == UUID.Zero ? UUID.Zero.ToString() : reqID.ToString();
         }
+
+        /// <summary>Recorded against this script, so a reset or removal can end it and a late response is dropped.</summary>
+        private UUID StartTracked(Func<UUID> start, out bool capped)
+        {
+            var httpPlugin = m_ScriptEngine.AsyncCommands?.HttpRequestPlugin;
+            UUID objectID = m_host.ParentGroup?.UUID ?? m_host.UUID;
+            bool wasCapped = false;
+            UUID reqID = UUID.Zero;
+            WhileOurs(() => reqID = httpPlugin != null ? httpPlugin.Start(m_itemID, objectID, start, out wasCapped) : start());
+            capped = wasCapped;
+            return reqID;
+        }
+
+        /// <summary>HTTP_EXTENDED_ERROR: the script hears why its request was refused in an http_response.</summary>
+        private string RefusedHttpRequest(IHttpRequestModule httpMod, SecondLifeHttpRequest.Refusal why) =>
+            StartTracked(() => httpMod.AnswerRefusedRequest(m_localID, m_itemID, why.Status, why.Body), out _).ToString();
+
         /// <summary>
         /// The core's outbound URL filter for user scripts, [Network] OutboundDisallowForUserScripts
         /// (default: loopback, private and reserved IPv4 ranges) and OutboundDisallowForUserScriptsExcept - the one
