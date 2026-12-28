@@ -25,6 +25,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using OpenSim.Framework;
+using OpenSim.Region.ScriptEngine.Shared.Api;
 using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -48,13 +50,10 @@ public class TypeCast
 {
     private delegate void CastDelegate(IScriptCodeGen scg, Token errorAt);
 
-    private static ConstructorInfo floatConstructorStringInfo = typeof(LSL_Float).GetConstructor(new Type[] { typeof(string) });
     private static ConstructorInfo integerConstructorStringInfo = typeof(LSL_Integer).GetConstructor(new Type[] { typeof(string) });
     private static ConstructorInfo lslFloatConstructorInfo = typeof(LSL_Float).GetConstructor(new Type[] { typeof(double) });
     private static ConstructorInfo lslIntegerConstructorInfo = typeof(LSL_Integer).GetConstructor(new Type[] { typeof(int) });
     private static ConstructorInfo lslStringConstructorInfo = typeof(LSL_String).GetConstructor(new Type[] { typeof(string) });
-    private static ConstructorInfo rotationConstrucorStringInfo = typeof(LSL_Rotation).GetConstructor(new Type[] { typeof(string) });
-    private static ConstructorInfo vectorConstrucorStringInfo = typeof(LSL_Vector).GetConstructor(new Type[] { typeof(string) });
     private static FieldInfo lslFloatValueFieldInfo = typeof(LSL_Float).GetField("value");
     private static FieldInfo lslIntegerValueFieldInfo = typeof(LSL_Integer).GetField("value");
     private static FieldInfo lslStringValueFieldInfo = typeof(LSL_String).GetField("m_string");
@@ -76,6 +75,10 @@ public class TypeCast
     private static MethodInfo objectToVectorMethodInfo = typeof(TypeCast).GetMethod("ObjectToVector", new Type[] { typeof(object) });
     private static MethodInfo rotationToBoolMethodInfo = typeof(TypeCast).GetMethod("RotationToBool", new Type[] { typeof(LSL_Rotation) });
     private static MethodInfo rotationToStringMethodInfo = typeof(TypeCast).GetMethod("RotationToString", new Type[] { typeof(LSL_Rotation) });
+    private static MethodInfo floatToIntegerMethodInfo = typeof(TypeCast).GetMethod("FloatToInteger", new Type[] { typeof(double) });
+    private static MethodInfo stringToFloatMethodInfo = typeof(TypeCast).GetMethod("StringToFloat", new Type[] { typeof(string) });
+    private static MethodInfo stringToRotationMethodInfo = typeof(TypeCast).GetMethod("StringToRotation", new Type[] { typeof(string) });
+    private static MethodInfo stringToVectorMethodInfo = typeof(TypeCast).GetMethod("StringToVector", new Type[] { typeof(string) });
     private static MethodInfo stringToBoolMethodInfo = typeof(TypeCast).GetMethod("StringToBool", new Type[] { typeof(string) });
     private static MethodInfo vectorToBoolMethodInfo = typeof(TypeCast).GetMethod("VectorToBool", new Type[] { typeof(LSL_Vector) });
     private static MethodInfo vectorToStringMethodInfo = typeof(TypeCast).GetMethod("VectorToString", new Type[] { typeof(LSL_Vector) });
@@ -599,7 +602,7 @@ public class TypeCast
     }
     private static void TypeCastFloat2Integer(IScriptCodeGen scg, Token errorAt)
     {
-        scg.ilGen.Emit(errorAt, OpCodes.Conv_I4);
+        scg.ilGen.Emit(errorAt, OpCodes.Call, floatToIntegerMethodInfo);
     }
     private static void TypeCastFloat2Object(IScriptCodeGen scg, Token errorAt)
     {
@@ -705,11 +708,11 @@ public class TypeCast
     }
     private static void TypeCastString2Rotation(IScriptCodeGen scg, Token errorAt)
     {
-        scg.ilGen.Emit(errorAt, OpCodes.Newobj, rotationConstrucorStringInfo);
+        scg.ilGen.Emit(errorAt, OpCodes.Call, stringToRotationMethodInfo);
     }
     private static void TypeCastString2Vector(IScriptCodeGen scg, Token errorAt)
     {
-        scg.ilGen.Emit(errorAt, OpCodes.Newobj, vectorConstrucorStringInfo);
+        scg.ilGen.Emit(errorAt, OpCodes.Call, stringToVectorMethodInfo);
     }
     private static void TypeCastVector2Bool(IScriptCodeGen scg, Token errorAt)
     {
@@ -765,8 +768,7 @@ public class TypeCast
     }
     private static void TypeCastString2Float(IScriptCodeGen scg, Token errorAt)
     {
-        scg.ilGen.Emit(errorAt, OpCodes.Newobj, floatConstructorStringInfo);
-        scg.ilGen.Emit(errorAt, OpCodes.Ldfld, lslFloatValueFieldInfo);
+        scg.ilGen.Emit(errorAt, OpCodes.Call, stringToFloatMethodInfo);
     }
     private static void TypeCastString2Integer(IScriptCodeGen scg, Token errorAt)
     {
@@ -815,7 +817,7 @@ public class TypeCast
     }
     public static bool KeyToBool(string x)
     {
-        return (x != "") && (x != ScriptBaseClass.NULL_KEY);
+        return Results.SecondLife ? SecondLifeCasts.IsKey(x) : (x != "") && (x != ScriptBaseClass.NULL_KEY);
     }
     public static bool ListToBool(LSL_List x)
     {
@@ -829,12 +831,44 @@ public class TypeCast
     {
         return x?.ToString();
     }
+    /// <summary>
+    /// [LL-Functions] CorrectedResults and SecondLifeResults, as the engine read them. Compiled scripts call these methods
+    /// without an instance, so one simulator process has one setting.
+    /// </summary>
+    public static ScriptResultSettings Results { get; set; } = ScriptResultSettings.Default;
+
+    public static int FloatToInteger(double x)
+    {
+        return Results.Corrected ? SecondLifeCasts.ToInteger(x) : (int)x;
+    }
+    public static double StringToFloat(string x)
+    {
+        return Results.SecondLife ? SecondLifeCasts.ToFloat(x) : new LSL_Float(x).value;
+    }
+    public static LSL_Rotation StringToRotation(string x)
+    {
+        if (!Results.SecondLife)
+            return new LSL_Rotation(x);
+        SecondLifeCasts.TryRotation(x, out OpenMetaverse.Quaternion q);
+        return new LSL_Rotation(q.X, q.Y, q.Z, q.W);
+    }
+    public static LSL_Vector StringToVector(string x)
+    {
+        if (!Results.SecondLife)
+            return new LSL_Vector(x);
+        SecondLifeCasts.TryVector(x, out OpenMetaverse.Vector3 v);
+        return new LSL_Vector(v.X, v.Y, v.Z);
+    }
     public static string RotationToString(LSL_Rotation x)
     {
+        if (Results.SecondLife)
+            return SecondLifeCasts.ToText((float)x.x, (float)x.y, (float)x.z, (float)x.s);
         return x.ToString();
     }
     public static string VectorToString(LSL_Vector x)
     {
+        if (Results.SecondLife)
+            return SecondLifeCasts.ToText((float)x.x, (float)x.y, (float)x.z);
         return x.ToString();
     }
     public static LSL_List BoolToList(bool b)

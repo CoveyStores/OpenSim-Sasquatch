@@ -34,6 +34,8 @@ namespace Phlox.ScriptEngine
         ServiceCallDeferralMode ServiceCallDeferral { get; }
         bool AllowGodFunctions { get; }
         bool AutomaticLinkPermission { get; }
+        /// <summary>[LL-Functions] CorrectedResults and SecondLifeResults, for every function they change.</summary>
+        OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings Results => OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings.Default;
         float MinTimerInterval { get; }
 
         // Halcyon's anti-abuse slowdowns, each on or off.

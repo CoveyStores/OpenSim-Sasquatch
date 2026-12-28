@@ -833,6 +833,16 @@
     ;; Any of these 3 variables above can be overriden in any of the service sections.
 
 
+[LL-Functions]
+    ;# {SecondLifeResults} {} {Give Second Life's results and limits from many smaller script functions?} {true false} false
+    ;; Casts, sorting, changed events, vector and rotation text, permission masks, missing items, memory limit, name lengths, link numbers and more.
+    ; SecondLifeResults = false
+
+    ;# {CorrectedResults} {} {Put right script functions whose result contradicted their own description?} {true false} true
+    ;; Turn it off only for content written around the older results.
+    ; CorrectedResults = true
+
+
 [XMLRPC]
     ;# {XmlRpcRouterModule} {} {Module used to route incoming llRemoteData calls} {XmlRpcRouterModule XmlRpcGridRouterModule} XmlRpcRouterModule
     ;; If enabled and set to XmlRpcRouterModule, this will post an event,

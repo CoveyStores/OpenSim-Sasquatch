@@ -134,6 +134,14 @@ namespace Phlox.ScriptEngine
         internal Action<UUID> BeforeRemoveForTest;
 
         /// <summary>How many listens this engine's scripts hold in the region.</summary>
+        /// <summary>
+        /// [LL-Functions] SecondLifeResults: a script does not get the handle of a listen it removed again, until its
+        /// listens are all released.
+        /// </summary>
+        public bool NewHandles { get; init; }
+
+        private readonly Dictionary<UUID, int> m_LastHandles = new();
+
         public int ListenCount { get { lock (m_Lock) return m_ListenCount; } }
 
         /// <summary>
@@ -272,7 +280,14 @@ namespace Phlox.ScriptEngine
                 // Each script numbers its own listens: the lowest handle it does not hold, from 1 (0 is never a
                 // handle), as the core WorldCommModule's ListenerManager.GetNewHandle and Halcyon's do.
                 int handle = 1;
-                if (existing != null)
+                if (NewHandles)
+                {
+                    m_LastHandles.TryGetValue(itemID, out handle);
+                    if (existing != null)
+                        foreach (int used in existing.Keys) handle = Math.Max(handle, used);
+                    m_LastHandles[itemID] = ++handle;
+                }
+                else if (existing != null)
                     while (existing.ContainsKey(handle)) handle++;
 
                 var entry = new ListenEntry
@@ -368,6 +383,7 @@ namespace Phlox.ScriptEngine
 
         private void RemoveAllOf(UUID itemID)
         {
+            m_LastHandles.Remove(itemID);
             if (!m_ByItem.Remove(itemID, out var byHandle)) return;
             m_ListenCount -= byHandle.Count;
             foreach (var entry in byHandle.Values) IndexRemove(entry);

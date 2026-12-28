@@ -202,7 +202,13 @@ namespace InWorldz.Phlox.Types
         // ---- SLua conformance pass: error handling + table.sort ----
         luaerror,        // pop value; raise a LuaError carrying it (error())
         luapcall,        // operand argc: pop argc args + fn; protected call; push (ok, result)
-        luasort          // pop comparator(or nil), pop table; in-place sort; push the table
+        luasort,         // pop comparator(or nil), pop table; in-place sort; push the table
+
+        // ---- LSL conditions (additive) ----
+        keyeval,         // pop key, push int 1 if it holds as a condition, else 0; booleval for a value known to be a key
+
+        // ---- the order of evaluation (additive) ----
+        swap             // exchange the two topmost values: an operator's right side ran before its left
     }
 
 

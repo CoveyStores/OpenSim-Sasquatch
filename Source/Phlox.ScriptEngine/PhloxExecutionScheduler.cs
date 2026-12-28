@@ -352,6 +352,8 @@ namespace Phlox.ScriptEngine
                     freshStart = true;
                 }
                 interp.ItemId = req.ItemID;
+                interp.SecondLifeResults = m_Engine.Results.SecondLife;
+                interp.ScriptState.MergeChangedEvents = m_Engine.Results.SecondLife;
                 shim.Interpreter = interp;
                 sysApi.Script = interp;
             }

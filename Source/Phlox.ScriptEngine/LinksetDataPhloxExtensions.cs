@@ -37,11 +37,12 @@ namespace Phlox.ScriptEngine
         public static string Get(this LinksetData lsd, string key, string pass = "")
             => lsd.ReadLinksetData(key, pass);
 
-        public static int AddOrUpdate(this LinksetData lsd, string key, string value, string pass = "")
+        public static int AddOrUpdate(this LinksetData lsd, string key, string value, string pass = "",
+            bool refuseOverLimit = false)
         {
             // native AddOrUpdateLinksetDataKey: 0=OK, 1=over limit, 2=value unchanged
             // (callers pre-check empty key), -1=wrong password.  Map to SL (see YEngine).
-            int ret = lsd.AddOrUpdateLinksetDataKey(key, value, pass);
+            int ret = lsd.AddOrUpdateLinksetDataKey(key, value, pass, refuseOverLimit);
             return ret switch
             {
                 0 => SL_OK,
@@ -68,12 +69,12 @@ namespace Phlox.ScriptEngine
         public static int CountByPattern(this LinksetData lsd, string pattern)
             => lsd.LinksetDataCountMatches(pattern);
 
-        public static string[] ListKeys(this LinksetData lsd, int start, int count)
-            => lsd.GetLinksetDataSubList(start, count);
+        public static string[] ListKeys(this LinksetData lsd, int start, int count, bool ordinal)
+            => lsd.GetLinksetDataSubList(start, count, ordinal);
 
         // Note: name matches Phlox's existing (typo'd) call site "ListKeysByPatttern".
-        public static string[] ListKeysByPatttern(this LinksetData lsd, string pattern, int start, int count)
-            => lsd.FindLinksetDataKeys(pattern, start, count);
+        public static string[] ListKeysByPatttern(this LinksetData lsd, string pattern, int start, int count, bool ordinal)
+            => lsd.FindLinksetDataKeys(pattern, start, count, ordinal);
 
         public static string[] RemoveByPattern(this LinksetData lsd, string pattern, string pass, out int notDeleted)
         {

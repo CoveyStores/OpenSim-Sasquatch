@@ -13,6 +13,7 @@ using OpenMetaverse;
 using InWorldz.Phlox.Types;
 using System.Text.RegularExpressions;
 using System.Globalization;
+using SecondLifeCasts = OpenSim.Framework.SecondLifeCasts;
 
 namespace InWorldz.Phlox.VM
 {
@@ -168,6 +169,14 @@ namespace InWorldz.Phlox.VM
             {
                 throw new VMException("Op_LoadSub: Subscript access on non-subscriptable type");
             }
+        }
+
+        private void Op_Swap()
+        {
+            object top = _state.Operands.Pop();
+            object under = _state.Operands.Pop();
+            _state.Operands.Push(top);
+            _state.Operands.Push(under);
         }
 
         private void Op_Load()
@@ -1309,6 +1318,9 @@ namespace InWorldz.Phlox.VM
             _state.RunState = RuntimeState.Status.Waiting;
         }
 
+        /// <summary>[LL-Functions] SecondLifeResults: casts between text and numbers as Second Life makes them.</summary>
+        public bool SecondLifeResults { get; set; }
+
         /// <summary>The scheduler's count at the last state change or reset (see PostedEvent.PostedAt).</summary>
         public long QueueClearedAt { get; set; }
 
@@ -1320,7 +1332,7 @@ namespace InWorldz.Phlox.VM
         
         private float _CastToFloat(string s)
         {
-            return Util.Encoding.CastToFloat(s);
+            return SecondLifeResults ? SecondLifeCasts.ToFloat(s) : Util.Encoding.CastToFloat(s);
         }
 
         private void Op_Icast()
@@ -1385,11 +1397,15 @@ namespace InWorldz.Phlox.VM
             else if (primitive is Vector3)
             {
                 Vector3 vPrimitive = (Vector3)primitive;
+                if (SecondLifeResults)
+                    return SecondLifeCasts.ToText(vPrimitive.X, vPrimitive.Y, vPrimitive.Z);
                 return Util.Encoding.Vector3ToStringWith5FractionalDigits(vPrimitive);
             }
             else if (primitive is Quaternion)
             {
                 Quaternion rPrimitive = (Quaternion)primitive;
+                if (SecondLifeResults)
+                    return SecondLifeCasts.ToText(rPrimitive.X, rPrimitive.Y, rPrimitive.Z, rPrimitive.W);
                 return Util.Encoding.QuaternionToStringWith5FractionalDigits(rPrimitive);
             }
             else if (primitive is string)
@@ -1456,7 +1472,7 @@ namespace InWorldz.Phlox.VM
             if (a is string)
             {
                 Vector3 ret;
-                if (Util.Encoding.TryParseLslVector((string)a, out ret))   // Halcyon's parser
+                if (SecondLifeResults ? SecondLifeCasts.TryVector((string)a, out ret) : Util.Encoding.TryParseLslVector((string)a, out ret))   // Halcyon's parser
                 {
                     SafeOperandsPush(ret);
                 }
@@ -1484,7 +1500,7 @@ namespace InWorldz.Phlox.VM
             {
                 Quaternion ret;
 
-                if (Util.Encoding.TryParseLslRotation((string)a, out ret))   // Halcyon's parser
+                if (SecondLifeResults ? SecondLifeCasts.TryRotation((string)a, out ret) : Util.Encoding.TryParseLslRotation((string)a, out ret))   // Halcyon's parser
                 {
                     SafeOperandsPush(ret);
                 }
@@ -2629,11 +2645,14 @@ namespace InWorldz.Phlox.VM
 
         private const string ZERO_GUID = "00000000-0000-0000-0000-000000000000";
 
+        /// <summary>A key variable nobody has set: "" in Second Life and YEngine, NULL_KEY in Halcyon.</summary>
+        private string InitialKey => SecondLifeResults ? string.Empty : ZERO_GUID;
+
         private void Op_Kinit_g()
         {
             int gidx = this.GetIntOperand();
 
-            string newVal = ZERO_GUID;
+            string newVal = InitialKey;
             _state.MemInfo.ReplaceStored(_state.Globals[gidx], newVal);
 
             _state.Globals[gidx] = newVal;
@@ -2643,10 +2662,22 @@ namespace InWorldz.Phlox.VM
         {
             int lidx = this.GetIntOperand();
 
-            string newVal = ZERO_GUID;
+            string newVal = InitialKey;
             _state.MemInfo.ReplaceStored(_state.TopFrame.Locals[lidx], newVal);
 
             _state.TopFrame.Locals[lidx] = newVal;
+        }
+
+        /// <summary>A key holds as a condition in Second Life only when it is one: (key)"x" does not, and "x" does.</summary>
+        private void Op_Keyeval()
+        {
+            if (SecondLifeResults && _state.Operands.Peek() is string key)
+            {
+                _state.Operands.Pop();
+                SafeOperandsPush(SecondLifeCasts.IsKey(key) ? 1 : 0);
+            }
+            else
+                Op_Booleval();
         }
 
         private void Op_Booleval()

@@ -480,6 +480,12 @@ namespace InWorldz.Phlox.VM
         }
 
         /// <summary>
+        /// Second Life adds a change to the changed event that waits last, when others wait before it. Set by the engine;
+        /// not saved.
+        /// </summary>
+        public bool MergeChangedEvents { get; set; }
+
+        /// <summary>
         /// Queues an event if the event queue is below the maximum size
         /// </summary>
         /// <param name="postedEvent"></param>
@@ -487,6 +493,15 @@ namespace InWorldz.Phlox.VM
         {
             lock (EventQueueLock)
             {
+                if (MergeChangedEvents && EventQueue.Count > 1
+                    && postedEvent is { EventType: Types.SupportedEventList.Events.CHANGED, Args: [int more] }
+                    && EventQueue.Last is { EventType: Types.SupportedEventList.Events.CHANGED, Args: [int waiting] } last)
+                {
+                    last.Args = new object[] { waiting | more };
+                    postedEvent.SignalCompleted();
+                    return;
+                }
+
                 if (EventQueue.Count < MAX_EVENT_QUEUE_SIZE || AllowOverflow(postedEvent))
                     EventQueue.Enqueue(postedEvent);
             }

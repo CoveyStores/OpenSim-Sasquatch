@@ -6730,8 +6730,10 @@ public class TokenRValCast: TokenRVal
                         return rVal;
                     if(val is int intval)
                         nval = (double)intval;
-                    if(val is string sval)
-                        nval = new LSL_Float(sval).value;
+                    // Where the answer depends on [LL-Functions] SecondLifeResults it is left to the running script:
+                    // compiled scripts are kept, and must not hold on to the setting they were compiled under.
+                    if(val is string sval && new LSL_Float(sval).value is double read && read.Equals(OpenSim.Framework.SecondLifeCasts.ToFloat(sval)))
+                        nval = read;
                 }
                 else if (castTo is TokenTypeInt)
                 {
@@ -6739,7 +6741,7 @@ public class TokenRValCast: TokenRVal
                         return rVal;
                     if(val is char charval)
                         nval = (int)charval;
-                    if(val is double dval)
+                    if(val is double dval && dval > int.MinValue - 1.0 && dval < int.MaxValue + 1.0)
                         nval = (int)dval;
                     if(val is string sval)
                         nval = new LSL_Integer(sval).value;

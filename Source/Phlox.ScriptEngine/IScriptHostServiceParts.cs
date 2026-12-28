@@ -20,6 +20,8 @@ namespace Phlox.ScriptEngine
     public interface IScriptListenService
     {
         int Add(uint localID, UUID itemID, UUID hostID, int channel, string name, UUID key, string msg, int regexBitfield, ActiveListen saved);
+        /// <summary>The most listens one script may hold.</summary>
+        int MaxListensPerScript => int.MaxValue;
         void SetActive(UUID itemID, int handle, bool active);
         void Remove(UUID itemID, int handle);
         void Remove(UUID itemID);

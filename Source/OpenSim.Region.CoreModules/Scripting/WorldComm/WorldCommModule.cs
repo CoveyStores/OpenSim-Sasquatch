@@ -96,6 +96,10 @@ public class WorldCommModule : IWorldComm, INonSharedRegionModule
     private Dictionary<int, List<ListenerInfo>> m_listenersByChannel = new Dictionary<int, List<ListenerInfo>>();
     private int m_maxlisteners = 1000;
     private int m_maxhandles = 65;
+
+    // [LL-Functions] SecondLifeResults: a script does not get the handle of a listen it removed again.
+    private bool m_newHandles = false;
+    private readonly Dictionary<UUID, int> m_lastHandles = new Dictionary<UUID, int>();
     private int m_curlisteners;
     private Scene m_scene;
 
@@ -107,6 +111,8 @@ public class WorldCommModule : IWorldComm, INonSharedRegionModule
 
     public void Initialise(IConfigSource config)
     {
+        m_newHandles = config.Configs["LL-Functions"]?.GetBoolean("SecondLifeResults", false) ?? false;
+
         // wrap this in a try block so that defaults will work if
         // the config file doesn't specify otherwise.
         try
@@ -319,6 +325,7 @@ public class WorldCommModule : IWorldComm, INonSharedRegionModule
         List<ListenerInfo> removedListeners = new List<ListenerInfo>();
         lock (mainLock)
         {
+            m_lastHandles.Remove(scriptID);
             foreach (KeyValuePair<int, List<ListenerInfo>> lis in m_listenersByChannel)
             {
                 foreach (ListenerInfo li in lis.Value)
@@ -581,6 +588,15 @@ public class WorldCommModule : IWorldComm, INonSharedRegionModule
 
         if(handles.Count >= m_maxhandles)
             return -1;
+
+        if (m_newHandles)
+        {
+            m_lastHandles.TryGetValue(itemID, out int last);
+            foreach (int used in handles)
+                last = Math.Max(last, used);
+            m_lastHandles[itemID] = ++last;
+            return last;
+        }
 
         // Note: 0 is NOT a valid handle for llListen() to return
         for (int i = 1; i <= m_maxhandles; i++)

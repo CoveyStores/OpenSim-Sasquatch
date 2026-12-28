@@ -47,6 +47,7 @@ using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.ScriptEngine.Interfaces;
 using OpenSim.Region.ScriptEngine.Shared;
+using ScriptResultSettings = OpenSim.Region.ScriptEngine.Shared.Api.ScriptResultSettings;
 using Phlox.ScriptEngine.AsyncCommand;
 using OpenSim.Services.Interfaces;
 
@@ -170,6 +171,9 @@ namespace Phlox.ScriptEngine
         /// PERMISSION_CHANGE_LINKS and llGetPermissions reports it (as YEngine and Halcyon).
         /// </summary>
         public bool AutomaticLinkPermission { get; private set; }
+
+        /// <summary>[LL-Functions] CorrectedResults (on by default) and SecondLifeResults (off by default).</summary>
+        public ScriptResultSettings Results { get; private set; } = ScriptResultSettings.Default;
 
         /// <summary>
         /// Halcyon's reset throttle (LSLSystemAPI.ThrottleScriptResets): more than 5 resets of one script in one
@@ -297,6 +301,7 @@ namespace Phlox.ScriptEngine
             AllowGodFunctions = m_Config.GetBoolean("AllowGodFunctions",
                 config.Configs["YEngine"]?.GetBoolean("AllowGodFunctions", false) ?? false);
             AutomaticLinkPermission = config.Configs["YEngine"]?.GetBoolean("AutomaticLinkPermission", false) ?? false;
+            Results = ScriptResultSettings.FromConfig(config);
             if (MinTimerInterval < 0f) MinTimerInterval = 0f;
             m_log.LogInformation("[PhloxEngine]: MinTimerInterval = {0}s", MinTimerInterval);
             ResetThrottle = m_Config.GetBoolean("ResetThrottle", true);
@@ -408,6 +413,7 @@ namespace Phlox.ScriptEngine
         {
             if (!m_Enabled) return;
             m_Scene = scene;
+            if (Results.SecondLife) scene.ScriptTextureChangesAreTold = false;
             m_Scene.RegisterModuleInterface<IScriptModule>(this);
             m_Scene.StackModuleInterface<IScriptModule>(this);
             m_Scene.StackModuleInterface<IScriptSuspension>(new SuspensionQuery(this));
@@ -432,7 +438,10 @@ namespace Phlox.ScriptEngine
             m_ScriptLoader = new PhloxScriptLoader(scene.AssetService, m_ExeScheduler, WorkArrived, this);
             m_MasterScheduler = new PhloxMasterScheduler(m_ExeScheduler, m_ScriptLoader, SchedulerThreadPriority);
             ListenManager = new PhloxListenManager(m_ExeScheduler, scene,
-                m_WhisperDistance, m_SayDistance, m_ShoutDistance, m_MaxListensPerScript, m_MaxListensPerRegion);
+                m_WhisperDistance, m_SayDistance, m_ShoutDistance, m_MaxListensPerScript, m_MaxListensPerRegion)
+            {
+                NewHandles = Results.SecondLife
+            };
             AsyncCommands = new AsyncCommandManager(this);
             StateManager = new StateManager(this);
             StateManager.Start();
@@ -1218,6 +1227,8 @@ namespace Phlox.ScriptEngine
             // Delivers changed() events fired by OpenSim's own infrastructure:
             // CHANGED_LINK (sit/stand/link/unlink), CHANGED_SCALE, CHANGED_SHAPE, etc.
             // The localID is the specific part that changed — post only to that part's scripts.
+            if (Results.SecondLife && (change = OpenSim.Region.ScriptEngine.Shared.Api.ScriptResults.SecondLifeChanges(change)) == 0)
+                return;
             var parms = new EventParams("changed",
                 new object[] { (int)change },
                 s_emptyDetectParams);
