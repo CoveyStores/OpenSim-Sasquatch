@@ -75,7 +75,7 @@ public class SecondLifeBehaviourTests
         ("llSetPrimitiveParams([PRIM_COLOR, 0, <1.0, 1.0, 1.0>]);", "", "llSetPrimitiveParams error running rule #1 (PRIM_COLOR): arg #3 (alpha) is missing."),
         ("llSetPrimitiveParams([PRIM_COLOR, \"x\", 1, 1.0]);", "",
             "llSetPrimitiveParams error running rule #1 (PRIM_COLOR): arg #1 (face number) integer expected but string given."),
-        ("llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);", "", "Root prim may not be set to shape type none."),
+        ("llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);", "", "ERROR: Root prim may not be set to shape type none."),
         ("llSetVehicleType(77);", "", ""),
         ("llSetKeyframedMotion([<0.0, 0.0, 0.5>, ZERO_ROTATION, 0.05], []);", "", "Delta times must be >0.1s"),
         ("llSetKeyframedMotion([<0.0, 0.0, 0.5>, ZERO_ROTATION], []);", "", "Expected delta time in keyframe list."),
