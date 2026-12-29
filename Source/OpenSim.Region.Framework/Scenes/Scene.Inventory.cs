@@ -1499,7 +1499,8 @@ public partial class Scene
 
         UUID newFolderId = UUID.Random();
         InventoryFolderBase newFolder = new(
-                newFolderId, folder.Name, recipientId, folder.Type, recipientParentFolderId, folder.Version);
+                newFolderId, folder.Name, recipientId, folder.Type, recipientParentFolderId, folder.Version)
+            { ThumbnailID = folder.ThumbnailID };
         InventoryService.AddFolder(newFolder);
 
         // Give all the subfolders
@@ -1557,7 +1558,8 @@ public partial class Scene
 
         UUID newFolderId = UUID.Random();
         InventoryFolderBase newFolder = new(
-                newFolderId, folder.Name, recipientId, folder.Type, recipientParentFolderId, folder.Version);
+                newFolderId, folder.Name, recipientId, folder.Type, recipientParentFolderId, folder.Version)
+            { ThumbnailID = folder.ThumbnailID };
         InventoryService.AddFolder(newFolder);
 
         InventoryCollection contents = InventoryService.GetFolderContent(senderId, folderId);
